@@ -20,6 +20,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import styles from "@/app/onboarding/onboarding.module.css";
 import { ApiError, apiRequest } from "@/lib/api";
 import { BrandLogo } from "./brand-logo";
+import { HexColorInput } from "./hex-color-input";
 import type { Dashboard, Role, Store as StoreType } from "./admin/types";
 import { StoreAssetPicker } from "./store-asset-picker";
 
@@ -410,16 +411,14 @@ function AppearanceStep({
                 )}
               </button>
             ))}
-            <label className="grid h-12 w-12 cursor-pointer place-items-center rounded-xl border border-[#ded5e1] bg-white text-[#6E3482]">
-              <Palette className="h-5 w-5" />
-              <input
-                aria-label="Elegir otro color"
-                className="sr-only"
-                type="color"
-                value={draft.primaryColor}
-                onChange={(event) => onUpdate("primaryColor", event.target.value)}
-              />
-            </label>
+          </div>
+          <div className="mt-4 max-w-xs">
+            <HexColorInput
+              ariaLabel="Color principal en formato hexadecimal"
+              onChange={(color) => onUpdate("primaryColor", color)}
+              value={draft.primaryColor}
+            />
+            <p className="mt-2 text-xs leading-5 text-[#918495]">Podés pegar el color HEX de tu marca, por ejemplo #6E3482.</p>
           </div>
           <Field className="mt-7 max-w-xs" label="Moneda de la tienda">
             <select value={draft.currency} onChange={(event) => onUpdate("currency", event.target.value)}>
