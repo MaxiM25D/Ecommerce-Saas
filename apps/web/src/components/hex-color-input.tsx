@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { Pipette } from "lucide-react";
 
 type HexColorInputProps = {
   ariaLabel: string;
@@ -35,11 +36,25 @@ export function HexColorInput({ ariaLabel, disabled = false, onChange, value }: 
   return (
     <div>
       <div className={`flex h-12 items-center gap-3 rounded-xl border bg-white px-3 transition ${invalid ? "border-red-400 ring-4 ring-red-100" : "border-[#ded6e1] focus-within:border-[#A56ABD] focus-within:ring-4 focus-within:ring-[#A56ABD]/10"} ${disabled ? "bg-[#f4f1f5] opacity-60" : ""}`}>
-        <span
-          aria-hidden="true"
-          className="h-7 w-7 shrink-0 rounded-lg border border-black/10 shadow-inner"
-          style={{ backgroundColor: normalized ?? value }}
-        />
+        <label
+          className="relative grid h-8 w-10 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg border border-black/10 shadow-inner transition hover:scale-105 focus-within:ring-2 focus-within:ring-[#A56ABD] focus-within:ring-offset-2"
+          style={{ backgroundColor: normalized ?? "#6E3482" }}
+          title="Abrir paleta visual y cuentagotas"
+        >
+          <span className="sr-only">Abrir paleta visual para {ariaLabel.toLowerCase()}</span>
+          <span aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-items-center bg-black/10 text-white drop-shadow-md"><Pipette className="h-4 w-4" /></span>
+          <input
+            aria-label={`Abrir paleta visual para ${ariaLabel.toLowerCase()}`}
+            className="absolute inset-0 z-10 h-full! w-full! cursor-pointer rounded-none! border-0! p-0! opacity-0"
+            disabled={disabled}
+            onChange={(event) => {
+              setTouched(false);
+              onChange(event.target.value.toUpperCase());
+            }}
+            type="color"
+            value={normalized ?? "#6E3482"}
+          />
+        </label>
         <input
           aria-describedby={invalid ? errorId : undefined}
           aria-invalid={invalid}
