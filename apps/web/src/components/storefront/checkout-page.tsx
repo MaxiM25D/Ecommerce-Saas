@@ -764,7 +764,7 @@ function OrderSummary({
           </div>
         )}
       </div>
-      {fulfillmentType === "DELIVERY" && shippingMethod && <div className="mt-4 rounded-2xl bg-stone-50 p-4 text-xs leading-5 text-stone-600"><strong className="block text-stone-900">{shippingMethod.name}</strong><span>{formatShippingRange(shippingMethod.estimatedDaysMin, shippingMethod.estimatedDaysMax)}</span>{shippingMethod.carrierName && <span className="mt-1 block">Transportista: {shippingMethod.carrierName}</span>}{shippingAddress && <span className="mt-1 block">Entrega en: {shippingAddress}</span>}</div>}
+      {fulfillmentType === "DELIVERY" && shippingMethod && <div className="mt-4 rounded-2xl border border-[var(--store-secondary-border)] bg-[var(--store-secondary-soft)] p-4 text-xs leading-5 text-stone-600"><strong className="block text-[var(--store-secondary)]">{shippingMethod.name}</strong><span>{formatShippingRange(shippingMethod.estimatedDaysMin, shippingMethod.estimatedDaysMax)}</span>{shippingMethod.carrierName && <span className="mt-1 block">Transportista: {shippingMethod.carrierName}</span>}{shippingAddress && <span className="mt-1 block">Entrega en: {shippingAddress}</span>}</div>}
       <div className="mt-4 flex justify-between border-t border-stone-100 pt-4">
         <span className="text-sm text-stone-500">Total</span>
         <strong className="text-xl">

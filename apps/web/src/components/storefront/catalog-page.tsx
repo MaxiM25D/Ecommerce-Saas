@@ -91,7 +91,7 @@ function Catalog({ store }: { store: PublicStore }) {
         </div>
       </section>
 
-      <section className="border-b border-stone-200 bg-white">
+      <section className="border-b border-[var(--store-secondary-border)] bg-[var(--store-secondary-soft)]">
         <div className="mx-auto grid max-w-7xl divide-y divide-stone-100 px-5 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:px-6 lg:px-8">
           {["Compra simple y segura", "Stock actualizado", "Atención directa de la tienda"].map((benefit) => (
             <div className="flex items-center justify-center gap-2.5 py-4 text-xs font-semibold text-stone-600 sm:py-5" key={benefit}>
@@ -123,12 +123,12 @@ function Catalog({ store }: { store: PublicStore }) {
           <div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {(store.categories ?? []).slice(0, 6).map((item, index) => (
               <Link
-                className="group flex min-h-28 items-end justify-between rounded-[var(--store-radius)] border border-stone-200 bg-white p-5 transition hover:-translate-y-0.5 hover:shadow-lg"
+                className="group flex min-h-28 items-end justify-between rounded-[var(--store-radius)] border border-[var(--store-secondary-border)] bg-white p-5 transition hover:-translate-y-0.5 hover:shadow-lg"
                 href={`/tienda/${store.slug}/categoria/${item.slug}`}
                 key={item.id}
               >
                 <span><span className="block text-[10px] font-bold uppercase tracking-[0.16em] text-stone-400">0{index + 1}</span><strong className="mt-2 block text-lg">{item.name}</strong><span className="mt-1 block text-xs text-stone-400">{item._count.products} productos</span></span>
-                <span className="grid h-9 w-9 place-items-center rounded-full bg-stone-100 transition group-hover:text-white" style={{ color: primaryColor }}><ArrowRight size={16} /></span>
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-[var(--store-secondary-soft-strong)] text-[var(--store-secondary)] transition group-hover:bg-[var(--store-secondary)] group-hover:text-[var(--store-secondary-foreground)]"><ArrowRight size={16} /></span>
               </Link>
             ))}
           </div>
@@ -148,7 +148,7 @@ function Catalog({ store }: { store: PublicStore }) {
               Lo nuevo en {store.name}
             </h2>
           </div>
-          <Link className="hidden items-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-3 text-sm font-semibold transition hover:border-stone-400 sm:flex" href={`/tienda/${store.slug}/productos`}>Catálogo completo <ArrowRight size={15} /></Link>
+          <Link className="hidden items-center gap-2 rounded-full border border-[var(--store-secondary-border)] bg-white px-5 py-3 text-sm font-semibold text-[var(--store-secondary)] transition hover:bg-[var(--store-secondary-soft)] sm:flex" href={`/tienda/${store.slug}/productos`}>Catálogo completo <ArrowRight size={15} /></Link>
         </div>
 
         {homeProducts.length === 0 ? (
@@ -172,7 +172,7 @@ function Catalog({ store }: { store: PublicStore }) {
             ))}
           </div>
         )}
-        <Link className="mt-8 flex w-full items-center justify-center gap-2 rounded-full border border-stone-300 bg-white px-5 py-3.5 text-sm font-bold sm:hidden" href={`/tienda/${store.slug}/productos`}>Ver catálogo completo <ArrowRight size={16} /></Link>
+        <Link className="mt-8 flex w-full items-center justify-center gap-2 rounded-full border border-[var(--store-secondary-border)] bg-white px-5 py-3.5 text-sm font-bold text-[var(--store-secondary)] sm:hidden" href={`/tienda/${store.slug}/productos`}>Ver catálogo completo <ArrowRight size={16} /></Link>
       </section>
     </main>
   );

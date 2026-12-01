@@ -24,6 +24,14 @@ const formatMoney = (amount: number, currency: string) =>
     amount / 100,
   );
 
+function readableTextColor(hexColor: string) {
+  const match = /^#([0-9A-F]{2})([0-9A-F]{2})([0-9A-F]{2})$/i.exec(hexColor);
+  if (!match) return "#FFFFFF";
+  const [red, green, blue] = match.slice(1).map((channel) => Number.parseInt(channel, 16));
+  const luminance = (red * 299 + green * 587 + blue * 114) / 1000;
+  return luminance > 155 ? "#171417" : "#FFFFFF";
+}
+
 export function StorefrontShell({
   store,
   children,
@@ -51,6 +59,7 @@ function StorefrontChrome({
   const pathname = usePathname();
   const primaryColor = store.settings?.primaryColor ?? "#9A6B43";
   const secondaryColor = store.settings?.secondaryColor ?? "#292524";
+  const secondaryForeground = readableTextColor(secondaryColor);
   const radius =
     store.settings?.borderRadius === "SOFT"
       ? "1.75rem"
@@ -89,6 +98,11 @@ function StorefrontChrome({
         {
           "--store-color": primaryColor,
           "--store-secondary": secondaryColor,
+          "--store-secondary-foreground": secondaryForeground,
+          "--store-secondary-muted": `color-mix(in srgb, ${secondaryForeground} 68%, transparent)`,
+          "--store-secondary-border": `color-mix(in srgb, ${secondaryColor} 28%, transparent)`,
+          "--store-secondary-soft": `color-mix(in srgb, ${secondaryColor} 10%, white)`,
+          "--store-secondary-soft-strong": `color-mix(in srgb, ${secondaryColor} 18%, white)`,
           "--store-radius": radius,
           fontFamily,
         } as CSSProperties
@@ -96,8 +110,8 @@ function StorefrontChrome({
     >
       {store.settings?.announcement && (
         <div
-          className="px-4 py-2 text-center text-xs font-semibold text-white"
-          style={{ backgroundColor: secondaryColor }}
+          className="px-4 py-2 text-center text-xs font-semibold"
+          style={{ backgroundColor: secondaryColor, color: secondaryForeground }}
         >
           {store.settings.announcement}
         </div>
@@ -112,6 +126,8 @@ function StorefrontChrome({
               className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden border border-black/[0.06] bg-stone-950 bg-cover bg-center text-sm font-bold text-white shadow-sm"
               style={{
                 borderRadius: "calc(var(--store-radius) * .7)",
+                backgroundColor: secondaryColor,
+                color: secondaryForeground,
                 ...(store.settings?.logoUrl
                   ? { backgroundImage: `url(${store.settings.logoUrl})` }
                   : {}),
@@ -148,20 +164,22 @@ function StorefrontChrome({
           <div className="flex items-center gap-2">
           <button
             aria-label={`Abrir carrito con ${itemCount} productos`}
-            className="flex shrink-0 items-center gap-2 rounded-full bg-[#171417] px-4 py-2.5 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:shadow-lg"
+            className="flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition hover:-translate-y-0.5 hover:shadow-lg"
             onClick={() => setCartOpen(true)}
+            style={{ backgroundColor: secondaryColor, color: secondaryForeground }}
             type="button"
           >
             <ShoppingBag aria-hidden size={17} strokeWidth={1.8} />
             <span className="hidden sm:inline">Carrito</span>
-            <span className="grid min-w-5 place-items-center rounded-full bg-white px-1.5 py-0.5 text-[11px] text-stone-950">
+            <span className="grid min-w-5 place-items-center rounded-full px-1.5 py-0.5 text-[11px]" style={{ backgroundColor: secondaryForeground, color: secondaryColor }}>
               {itemCount}
             </span>
           </button>
           <button
             aria-label={menuOpen ? "Cerrar menú" : "Abrir menú"}
-            className="grid h-10 w-10 place-items-center rounded-full border border-stone-200 md:hidden"
+            className="grid h-10 w-10 place-items-center rounded-full border md:hidden"
             onClick={() => setMenuOpen((open) => !open)}
+            style={{ borderColor: "var(--store-secondary-border)", color: secondaryColor }}
             type="button"
           >
             {menuOpen ? <X size={18} /> : <Menu size={18} />}
@@ -180,18 +198,18 @@ function StorefrontChrome({
 
       <div className="flex-1">{children}</div>
 
-      <footer className="border-t border-stone-200 bg-[#171417] text-white">
-        <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 text-sm text-white/60 sm:grid-cols-2 lg:grid-cols-[1.6fr_.8fr_1fr_1fr] lg:px-8">
+      <footer className="border-t" style={{ backgroundColor: secondaryColor, borderColor: "var(--store-secondary-border)", color: secondaryForeground }}>
+        <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 text-sm sm:grid-cols-2 lg:grid-cols-[1.6fr_.8fr_1fr_1fr] lg:px-8" style={{ color: "var(--store-secondary-muted)" }}>
           <div className="sm:col-span-2 lg:col-span-1">
-            <div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center overflow-hidden rounded-xl border border-white/10 bg-white/10 bg-cover bg-center font-bold text-white" style={store.settings?.logoUrl ? { backgroundImage: `url(${store.settings.logoUrl})` } : undefined}>{!store.settings?.logoUrl && store.name.slice(0, 1).toUpperCase()}</span><div><p className="text-xl font-semibold text-white">{store.name}</p><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/35">Tienda online</p></div></div>
+            <div className="flex items-center gap-3"><span className="grid h-11 w-11 place-items-center overflow-hidden rounded-xl border bg-cover bg-center font-bold" style={{ borderColor: "var(--store-secondary-border)", backgroundColor: `color-mix(in srgb, ${secondaryForeground} 10%, transparent)`, color: secondaryForeground, ...(store.settings?.logoUrl ? { backgroundImage: `url(${store.settings.logoUrl})` } : {}) }}>{!store.settings?.logoUrl && store.name.slice(0, 1).toUpperCase()}</span><div><p className="text-xl font-semibold" style={{ color: secondaryForeground }}>{store.name}</p><p className="text-[10px] font-semibold uppercase tracking-[0.18em]" style={{ color: "var(--store-secondary-muted)" }}>Tienda online</p></div></div>
             {store.settings?.description && <p className="mt-4 max-w-md leading-6">{store.settings.description}</p>}
-            <Link aria-label="Conocer InfinityShop" className="group mt-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-3 py-2 text-xs font-semibold text-white/70 transition duration-300 hover:-translate-y-0.5 hover:border-[#A56ABD]/70 hover:bg-[#6E3482]/30 hover:text-white" href="/"><span className="grid h-6 w-6 place-items-center overflow-hidden rounded-md bg-gradient-to-br from-[#A56ABD] to-[#49225B]"><Image alt="" className="h-6 w-6 object-contain" height={24} sizes="24px" src="/infinityshop-mark.png" width={24} /></span><span>Creada con <strong className="font-bold text-white">InfinityShop</strong></span><ArrowUpRight size={14} /></Link>
+            <Link aria-label="Conocer InfinityShop" className="group mt-5 inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition duration-300 hover:-translate-y-0.5 hover:brightness-110" href="/" style={{ borderColor: "var(--store-secondary-border)", backgroundColor: `color-mix(in srgb, ${secondaryForeground} 6%, transparent)`, color: secondaryForeground }}><span className="grid h-6 w-6 place-items-center overflow-hidden rounded-md bg-gradient-to-br from-[#A56ABD] to-[#49225B]"><Image alt="" className="h-6 w-6 object-contain" height={24} sizes="24px" src="/infinityshop-mark.png" width={24} /></span><span>Creada con <strong className="font-bold">InfinityShop</strong></span><ArrowUpRight size={14} /></Link>
           </div>
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-white">Navegación</p><nav className="mt-4 grid gap-3"><Link className="transition hover:text-white" href={`/tienda/${store.slug}`}>Inicio</Link><Link className="transition hover:text-white" href={`/tienda/${store.slug}/productos`}>Productos</Link><Link className="transition hover:text-white" href={`/tienda/${store.slug}/mis-pedidos`}>Mis pedidos</Link><Link className="transition hover:text-white" href={`/tienda/${store.slug}/checkout`}>Finalizar compra</Link></nav></div>
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-white">Contacto</p><div className="mt-4 grid gap-3">{store.settings?.contactEmail && <a className="inline-flex items-center gap-2 break-all transition hover:text-white" href={`mailto:${store.settings.contactEmail}`}><Mail className="shrink-0" size={15} /> {store.settings.contactEmail}</a>}{whatsappUrl && <a className="inline-flex items-center gap-2 font-semibold text-emerald-300 transition hover:text-emerald-200" href={whatsappUrl} rel="noreferrer" target="_blank"><MessageCircle className="shrink-0" size={16} /> Hablar por WhatsApp</a>}{!store.settings?.contactEmail && !whatsappUrl && <p>Consultá los canales disponibles en la información de tu pedido.</p>}</div></div>
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-white">Seguinos</p>{socialLinks.length > 0 ? <div className="mt-4 flex flex-wrap gap-2">{socialLinks.map((social) => <a aria-label={`Abrir ${social.label} de ${store.name}`} className="grid h-10 min-w-10 place-items-center rounded-full border border-white/15 px-2 text-[11px] font-bold text-white transition hover:-translate-y-0.5 hover:border-white/40 hover:bg-white hover:text-stone-950" href={social.url} key={social.label} rel="noreferrer" target="_blank">{social.shortLabel}</a>)}</div> : <p className="mt-4 leading-6">Próximamente encontrarás acá nuestras redes.</p>}</div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Navegación</p><nav className="mt-4 grid gap-3"><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}`}>Inicio</Link><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}/productos`}>Productos</Link><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}/mis-pedidos`}>Mis pedidos</Link><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}/checkout`}>Finalizar compra</Link></nav></div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Contacto</p><div className="mt-4 grid gap-3">{store.settings?.contactEmail && <a className="inline-flex items-center gap-2 break-all transition hover:brightness-125" href={`mailto:${store.settings.contactEmail}`}><Mail className="shrink-0" size={15} /> {store.settings.contactEmail}</a>}{whatsappUrl && <a className="inline-flex items-center gap-2 font-semibold text-emerald-300 transition hover:text-emerald-200" href={whatsappUrl} rel="noreferrer" target="_blank"><MessageCircle className="shrink-0" size={16} /> Hablar por WhatsApp</a>}{!store.settings?.contactEmail && !whatsappUrl && <p>Consultá los canales disponibles en la información de tu pedido.</p>}</div></div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Seguinos</p>{socialLinks.length > 0 ? <div className="mt-4 flex flex-wrap gap-2">{socialLinks.map((social) => <a aria-label={`Abrir ${social.label} de ${store.name}`} className="grid h-10 min-w-10 place-items-center rounded-full border px-2 text-[11px] font-bold transition hover:-translate-y-0.5 hover:brightness-110" href={social.url} key={social.label} rel="noreferrer" style={{ borderColor: "var(--store-secondary-border)", color: secondaryForeground }} target="_blank">{social.shortLabel}</a>)}</div> : <p className="mt-4 leading-6">Próximamente encontrarás acá nuestras redes.</p>}</div>
         </div>
-        <div className="border-t border-white/10"><div className="mx-auto flex max-w-7xl flex-col gap-2 px-5 py-5 text-xs text-white/35 sm:flex-row sm:items-center sm:justify-between lg:px-8"><span>© {new Date().getFullYear()} {store.name}. Todos los derechos reservados.</span><span>Compra segura y atención directa del vendedor.</span></div></div>
+        <div className="border-t" style={{ borderColor: "var(--store-secondary-border)" }}><div className="mx-auto flex max-w-7xl flex-col gap-2 px-5 py-5 text-xs sm:flex-row sm:items-center sm:justify-between lg:px-8" style={{ color: "var(--store-secondary-muted)" }}><span>© {new Date().getFullYear()} {store.name}. Todos los derechos reservados.</span><span>Compra segura y atención directa del vendedor.</span></div></div>
       </footer>
 
       {!cartOpen && whatsappUrl && <a aria-label={`Pedir ayuda a ${store.name} por WhatsApp`} className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-3.5 text-sm font-bold text-white shadow-[0_14px_40px_rgba(37,211,102,.35)] transition hover:-translate-y-1 hover:bg-[#20bd5a] focus:outline-none focus:ring-4 focus:ring-emerald-200 sm:bottom-7 sm:right-7" href={whatsappUrl} rel="noreferrer" target="_blank"><MessageCircle size={21} /><span className="hidden sm:inline">¿Necesitás ayuda?</span></a>}

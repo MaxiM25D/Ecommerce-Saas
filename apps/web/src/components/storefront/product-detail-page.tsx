@@ -101,7 +101,7 @@ function ProductDetail({
   return (
     <main className="mx-auto max-w-7xl px-5 py-7 sm:px-6 sm:py-12 lg:px-8">
       <Link
-        className="inline-flex items-center gap-2 text-sm font-medium text-stone-500 hover:text-stone-950"
+        className="inline-flex items-center gap-2 text-sm font-medium text-[var(--store-secondary)] hover:brightness-75"
         href={`/tienda/${store.slug}`}
       >
         <ArrowLeft size={16} /> Volver al catálogo
@@ -167,7 +167,7 @@ function ProductDetail({
             <div className="mt-5 flex flex-wrap gap-2">
               {product.tags.map((tag) => (
                 <span
-                  className="rounded-full bg-stone-100 px-3 py-1 text-xs text-stone-600"
+                  className="rounded-full bg-[var(--store-secondary-soft)] px-3 py-1 text-xs font-medium text-[var(--store-secondary)]"
                   key={tag}
                 >
                   {tag}
@@ -262,8 +262,8 @@ function ProductDetail({
 
 function InfoCard({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white p-3.5">
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-stone-100 text-stone-700">{icon}</span>
+    <div className="flex items-center gap-3 rounded-2xl border border-[var(--store-secondary-border)] bg-[var(--store-secondary-soft)] p-3.5">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--store-secondary-soft-strong)] text-[var(--store-secondary)]">{icon}</span>
       <span><strong className="block text-xs text-stone-800">{title}</strong><span className="mt-0.5 block text-[11px] text-stone-400">{text}</span></span>
     </div>
   );
