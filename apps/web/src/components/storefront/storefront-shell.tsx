@@ -17,6 +17,7 @@ import {
 import { useState, type CSSProperties } from "react";
 
 import { CartProvider, useCart } from "./cart-context";
+import { SocialIcon } from "./social-icon";
 import type { PublicStore } from "./types";
 
 const formatMoney = (amount: number, currency: string) =>
@@ -83,13 +84,13 @@ function StorefrontChrome({
   const whatsappUrl = whatsappDigits
     ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(`Hola ${store.name}, ${helpContext}.`)}`
     : "";
-  const socialLinks = [
-    { label: "Instagram", shortLabel: "IG", url: store.settings?.instagramUrl },
-    { label: "Facebook", shortLabel: "FB", url: store.settings?.facebookUrl },
-    { label: "TikTok", shortLabel: "TT", url: store.settings?.tiktokUrl },
-    { label: "X", shortLabel: "X", url: store.settings?.xUrl },
-    { label: "YouTube", shortLabel: "YT", url: store.settings?.youtubeUrl },
-  ].filter((social): social is { label: string; shortLabel: string; url: string } => Boolean(social.url));
+  const socialLinks = ([
+    { label: "Instagram", icon: "instagram", url: store.settings?.instagramUrl },
+    { label: "Facebook", icon: "facebook", url: store.settings?.facebookUrl },
+    { label: "TikTok", icon: "tiktok", url: store.settings?.tiktokUrl },
+    { label: "X", icon: "x", url: store.settings?.xUrl },
+    { label: "YouTube", icon: "youtube", url: store.settings?.youtubeUrl },
+  ] as const).filter((social): social is typeof social & { url: string } => Boolean(social.url));
 
   return (
     <div
@@ -206,8 +207,31 @@ function StorefrontChrome({
             <Link aria-label="Conocer InfinityShop" className="group mt-5 inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition duration-300 hover:-translate-y-0.5 hover:brightness-110" href="/" style={{ borderColor: "var(--store-secondary-border)", backgroundColor: `color-mix(in srgb, ${secondaryForeground} 6%, transparent)`, color: secondaryForeground }}><span className="grid h-6 w-6 place-items-center overflow-hidden rounded-md bg-gradient-to-br from-[#A56ABD] to-[#49225B]"><Image alt="" className="h-6 w-6 object-contain" height={24} sizes="24px" src="/infinityshop-mark.png" width={24} /></span><span>Creada con <strong className="font-bold">InfinityShop</strong></span><ArrowUpRight size={14} /></Link>
           </div>
           <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Navegación</p><nav className="mt-4 grid gap-3"><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}`}>Inicio</Link><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}/productos`}>Productos</Link><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}/mis-pedidos`}>Mis pedidos</Link><Link className="transition hover:brightness-125" href={`/tienda/${store.slug}/checkout`}>Finalizar compra</Link></nav></div>
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Contacto</p><div className="mt-4 grid gap-3">{store.settings?.contactEmail && <a className="inline-flex items-center gap-2 break-all transition hover:brightness-125" href={`mailto:${store.settings.contactEmail}`}><Mail className="shrink-0" size={15} /> {store.settings.contactEmail}</a>}{whatsappUrl && <a className="inline-flex items-center gap-2 font-semibold text-emerald-300 transition hover:text-emerald-200" href={whatsappUrl} rel="noreferrer" target="_blank"><MessageCircle className="shrink-0" size={16} /> Hablar por WhatsApp</a>}{!store.settings?.contactEmail && !whatsappUrl && <p>Consultá los canales disponibles en la información de tu pedido.</p>}</div></div>
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Seguinos</p>{socialLinks.length > 0 ? <div className="mt-4 flex flex-wrap gap-2">{socialLinks.map((social) => <a aria-label={`Abrir ${social.label} de ${store.name}`} className="grid h-10 min-w-10 place-items-center rounded-full border px-2 text-[11px] font-bold transition hover:-translate-y-0.5 hover:brightness-110" href={social.url} key={social.label} rel="noreferrer" style={{ borderColor: "var(--store-secondary-border)", color: secondaryForeground }} target="_blank">{social.shortLabel}</a>)}</div> : <p className="mt-4 leading-6">Próximamente encontrarás acá nuestras redes.</p>}</div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>Contacto</p><div className="mt-4 grid gap-3">{store.settings?.contactEmail && <a className="inline-flex items-center gap-2 break-all transition hover:brightness-125" href={`mailto:${store.settings.contactEmail}`}><Mail className="shrink-0" size={15} /> {store.settings.contactEmail}</a>}{whatsappUrl && <a className="inline-flex items-center gap-2 font-semibold text-emerald-300 transition hover:text-emerald-200" href={whatsappUrl} rel="noreferrer" target="_blank"><SocialIcon name="whatsapp" size={16} /> Hablar por WhatsApp</a>}{!store.settings?.contactEmail && !whatsappUrl && <p>Consultá los canales disponibles en la información de tu pedido.</p>}</div></div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: secondaryForeground }}>
+              Seguinos
+            </p>
+            {socialLinks.length > 0 ? (
+              <div className="mt-4 flex flex-wrap gap-2" style={{ color: secondaryForeground }}>
+                {socialLinks.map(({ icon, label, url }) => (
+                  <a
+                    aria-label={`Abrir ${label} de ${store.name}`}
+                    className="grid size-11 place-items-center rounded-full border border-current/25 bg-current/10 transition hover:-translate-y-0.5 hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2"
+                    href={url}
+                    key={label}
+                    rel="noreferrer"
+                    target="_blank"
+                    title={label}
+                  >
+                    <SocialIcon name={icon} />
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-4 leading-6">Próximamente encontrarás acá nuestras redes.</p>
+            )}
+          </div>
         </div>
         <div className="border-t" style={{ borderColor: "var(--store-secondary-border)" }}><div className="mx-auto flex max-w-7xl flex-col gap-2 px-5 py-5 text-xs sm:flex-row sm:items-center sm:justify-between lg:px-8" style={{ color: "var(--store-secondary-muted)" }}><span>© {new Date().getFullYear()} {store.name}. Todos los derechos reservados.</span><span>Compra segura y atención directa del vendedor.</span></div></div>
       </footer>
