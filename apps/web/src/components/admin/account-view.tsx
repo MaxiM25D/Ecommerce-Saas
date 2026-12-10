@@ -5,6 +5,8 @@ import Link from "next/link";
 import { type FormEvent, useState } from "react";
 
 import { ApiError, apiRequest } from "@/lib/api";
+import { getNewPasswordError, staffPasswordHint } from "@/lib/password-policy";
+import { PasswordField } from "../password-field";
 import { Field, GuideLink, Tip, panelStyles as styles } from "./guided-panel";
 
 type User = { firstName: string; lastName: string; email: string; emailVerified: boolean };
@@ -38,10 +40,21 @@ export function AccountView({ user, onOpenStore, onUserUpdated }: { user: User; 
   }
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); resetFeedback();
-    const element = event.currentTarget; const form = new FormData(element);
+    event.preventDefault();
+    resetFeedback();
+    const element = event.currentTarget;
+    const form = new FormData(element);
     const newPassword = String(form.get("newPassword") ?? "");
-    if (newPassword !== form.get("confirmation")) { setError("La nueva contraseña y su confirmación no coinciden."); setBusy(false); return; }
+    const passwordError = getNewPasswordError(newPassword);
+    if (passwordError) {
+      setError(passwordError);
+      return;
+    }
+    if (newPassword !== form.get("confirmation")) {
+      setError("Las contraseñas no coinciden.");
+      return;
+    }
+    setBusy(true);
     try {
       await apiRequest("/auth/change-password", { method: "POST", body: JSON.stringify({ currentPassword: form.get("currentPassword"), newPassword }) });
       element.reset(); setMessage("Contraseña actualizada. Cerramos tus otras sesiones por seguridad.");
@@ -73,11 +86,11 @@ export function AccountView({ user, onOpenStore, onUserUpdated }: { user: User; 
 
       <div className="space-y-6">
         <section className="rounded-[1.5rem] border border-[#e6dfe8] bg-white p-6">
-          <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">Cambiar contraseña</h3><p className="mt-1 text-xs leading-5 text-[#807384]">Usá 8 caracteres o más, con mayúscula, minúscula, número y símbolo. Al cambiarla, se cierran tus otras sesiones.</p></div><span className="rounded-lg bg-[#f5eff8] p-2 text-[#6E3482]"><KeyRound size={18} /></span></div>
+          <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">Cambiar contraseña</h3><p className="mt-1 text-xs leading-5 text-[#807384]">Al cambiarla, se cierran tus otras sesiones.</p></div><span className="rounded-lg bg-[#f5eff8] p-2 text-[#6E3482]"><KeyRound size={18} /></span></div>
           <form className="mt-6 space-y-5" onSubmit={changePassword}>
-            <Field label="Contraseña actual" help="Confirma que sos la persona propietaria de la cuenta."><input autoComplete="current-password" maxLength={72} name="currentPassword" required type="password" /></Field>
-            <Field label="Nueva contraseña" help="Debe ser diferente a la actual e incluir mayúscula, minúscula, número y símbolo."><input autoComplete="new-password" maxLength={72} minLength={8} name="newPassword" required type="password" /></Field>
-            <Field label="Repetir nueva contraseña" help="Escribila otra vez para evitar errores."><input autoComplete="new-password" maxLength={72} minLength={8} name="confirmation" required type="password" /></Field>
+            <PasswordField autoComplete="current-password" label="Contraseña actual" name="currentPassword" />
+            <PasswordField autoComplete="new-password" hint={staffPasswordHint} label="Nueva contraseña" name="newPassword" />
+            <PasswordField autoComplete="new-password" label="Repetir contraseña" name="confirmation" />
             <button className={`${styles.button} w-full`} disabled={busy} type="submit"><KeyRound size={16} /> {busy ? "Actualizando…" : "Cambiar contraseña"}</button>
           </form>
           <p className="mt-4 text-center text-xs text-[#807384]">¿No recordás la actual? <Link className="font-semibold text-[#6E3482] underline" href="/recuperar-clave">Recuperala por email</Link>.</p>

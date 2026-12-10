@@ -12,6 +12,8 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { ApiError, apiRequest } from "@/lib/api";
+import { getNewPasswordError } from "@/lib/password-policy";
+import { PasswordField } from "../password-field";
 import { StorefrontError, StorefrontLoading } from "./catalog-page";
 import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore } from "./types";
@@ -137,9 +139,21 @@ export function CustomerOrdersPage({
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
+    const password = String(form.get("password") ?? "");
+    if (authMode === "register") {
+      const passwordError = getNewPasswordError(password, "customer");
+      if (passwordError) {
+        setError(passwordError);
+        return;
+      }
+      if (password !== form.get("confirmation")) {
+        setError("Las contraseñas no coinciden.");
+        return;
+      }
+    }
+    setBusy(true);
     try {
       const response = await apiRequest<{ sessionToken: string }>(
         `/storefront/${slug}/customer-auth/${authMode}`,
@@ -147,10 +161,10 @@ export function CustomerOrdersPage({
         method: "POST",
         body: JSON.stringify(
           authMode === "login"
-            ? { email: form.get("email"), password: form.get("password") }
+            ? { email: form.get("email"), password }
             : {
                 email: form.get("email"),
-                password: form.get("password"),
+                password,
                 firstName: form.get("firstName"),
                 lastName: form.get("lastName"),
                 phone: form.get("phone") || undefined,
@@ -236,8 +250,15 @@ function AccessPanel({ store, mode, busy, error, initialEmail, initialFirstName,
           {mode === "register" && <div className="grid gap-4 sm:grid-cols-2"><AccountInput autoComplete="given-name" defaultValue={initialFirstName} label="Nombre" name="firstName" /><AccountInput autoComplete="family-name" defaultValue={initialLastName} label="Apellido" name="lastName" /></div>}
           <AccountInput autoComplete="email" defaultValue={initialEmail} label="Email de la compra" name="email" readOnly={Boolean(initialEmail)} type="email" />
           {mode === "register" && <AccountInput autoComplete="tel" label="Teléfono (opcional)" name="phone" required={false} type="tel" />}
-          <AccountInput autoComplete={mode === "login" ? "current-password" : "new-password"} label="Contraseña" minLength={10} name="password" type="password" />
-          {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-xs text-red-600">{error}</p>}
+          <PasswordField
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            hint={mode === "register" ? "Usá al menos 10 caracteres sin espacios. Podés combinar letras, números y símbolos." : undefined}
+            key={mode}
+            label="Contraseña"
+            name="password"
+          />
+          {mode === "register" && <PasswordField autoComplete="new-password" label="Repetir contraseña" name="confirmation" />}
+          {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700" role="alert">{error}</p>}
           <button className="flex h-12 w-full items-center justify-center gap-2 rounded-full text-sm font-bold text-white disabled:opacity-60" disabled={busy} style={{ backgroundColor: store.settings?.primaryColor }} type="submit">{mode === "login" ? <LockKeyhole size={17} /> : <UserRound size={17} />} {busy ? "Procesando…" : mode === "login" ? "Iniciar sesión" : "Crear cuenta"}</button>
         </form>
       </section>
@@ -245,8 +266,8 @@ function AccessPanel({ store, mode, busy, error, initialEmail, initialFirstName,
   );
 }
 
-function AccountInput({ label, name, type = "text", autoComplete, required = true, minLength, defaultValue, readOnly = false }: { label: string; name: string; type?: string; autoComplete: string; required?: boolean; minLength?: number; defaultValue?: string; readOnly?: boolean }) {
-  return <label className="block text-xs font-semibold text-stone-600">{label}<input autoComplete={autoComplete} className="mt-2 h-12 w-full rounded-2xl border border-stone-200 px-4 text-sm outline-none read-only:bg-stone-50 read-only:text-stone-500 focus:border-stone-400 focus:ring-4 focus:ring-stone-100" defaultValue={defaultValue} minLength={minLength} name={name} readOnly={readOnly} required={required} type={type} /></label>;
+function AccountInput({ label, name, type = "text", autoComplete, required = true, defaultValue, readOnly = false }: { label: string; name: string; type?: string; autoComplete: string; required?: boolean; defaultValue?: string; readOnly?: boolean }) {
+  return <label className="block text-xs font-semibold text-stone-600">{label}<input autoComplete={autoComplete} className="mt-2 h-12 w-full rounded-2xl border border-stone-200 px-4 text-sm outline-none read-only:bg-stone-50 read-only:text-stone-500 focus:border-stone-400 focus:ring-4 focus:ring-stone-100" defaultValue={defaultValue} name={name} readOnly={readOnly} required={required} type={type} /></label>;
 }
 
 function OrderCard({ order, slug }: { order: CustomerOrder; slug: string }) {

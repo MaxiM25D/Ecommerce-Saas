@@ -5,10 +5,7 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
-  Eye,
-  EyeOff,
   LoaderCircle,
-  LockKeyhole,
   Mail,
   Store,
   UserRound,
@@ -19,7 +16,9 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 import { ApiError, apiRequest } from "@/lib/api";
+import { getNewPasswordError, staffPasswordRules } from "@/lib/password-policy";
 import { type MarketingPlan, type MarketingPlanCode } from "@/lib/plan-catalog";
+import { PasswordField } from "./password-field";
 
 type Mode = "login" | "register";
 
@@ -37,7 +36,6 @@ export function AccessForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [showPassword, setShowPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [storeName, setStoreName] = useState("");
@@ -50,7 +48,6 @@ export function AccessForm({
     setMode(nextMode);
     setError("");
     setFieldErrors({});
-    setShowPassword(false);
     setPassword("");
     setPasswordConfirmation("");
   }
@@ -224,59 +221,36 @@ export function AccessForm({
               placeholder="vos@tienda.com"
               type="email"
             />
-            <Field
-              autoComplete={
-                mode === "login" ? "current-password" : "new-password"
-              }
-              icon={LockKeyhole}
+            <PasswordField
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              describedBy={mode === "register" ? "register-password-requirements" : undefined}
+              error={fieldErrors.password}
               label="Contraseña"
               name="password"
-              error={fieldErrors.password}
-              maxLength={72}
-              minLength={mode === "register" ? 8 : undefined}
               onChange={(value) => {
                 setPassword(value);
                 clearFieldError("password");
                 if (passwordConfirmation) clearFieldError("passwordConfirmation");
               }}
               placeholder={mode === "register" ? "Creá una contraseña segura" : "Tu contraseña"}
-              type={showPassword ? "text" : "password"}
               value={password}
-              trailing={
-                <button
-                  aria-label={
-                    showPassword ? "Ocultar contraseña" : "Mostrar contraseña"
-                  }
-                  className="text-white/35 transition hover:text-white"
-                  onClick={() => setShowPassword((visible) => !visible)}
-                  type="button"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              }
+              variant="dark"
             />
             {mode === "register" && (
               <>
                 <PasswordGuidance password={password} />
-                <Field
+                <PasswordField
                   autoComplete="new-password"
-                  icon={LockKeyhole}
                   label="Repetir contraseña"
                   name="passwordConfirmation"
                   error={fieldErrors.passwordConfirmation}
-                  maxLength={72}
-                  minLength={8}
                   onChange={(value) => {
                     setPasswordConfirmation(value);
                     clearFieldError("passwordConfirmation");
                   }}
                   placeholder="Escribila nuevamente"
-                  type={showPassword ? "text" : "password"}
                   value={passwordConfirmation}
+                  variant="dark"
                 />
                 {passwordConfirmation && !fieldErrors.passwordConfirmation && (
                   <p className={`-mt-2 flex items-center gap-2 text-xs ${password === passwordConfirmation ? "text-emerald-300" : "text-amber-300"}`}>
@@ -413,37 +387,29 @@ export function AccessForm({
   );
 }
 
-const passwordRules = [
-  { label: "8 caracteres como mínimo", test: (value: string) => value.length >= 8 },
-  { label: "Una letra mayúscula", test: (value: string) => /[A-Z]/.test(value) },
-  { label: "Una letra minúscula", test: (value: string) => /[a-z]/.test(value) },
-  { label: "Un número", test: (value: string) => /\d/.test(value) },
-  { label: "Un símbolo, por ejemplo ! @ #", test: (value: string) => /[^A-Za-z0-9]/.test(value) },
-] as const;
-
 function PasswordGuidance({ password }: { password: string }) {
-  const results = passwordRules.map((rule) => ({ ...rule, met: rule.test(password) }));
+  const results = staffPasswordRules.map((rule) => ({ ...rule, met: rule.test(password) }));
   const completed = results.filter(({ met }) => met).length;
-  const ready = completed === results.length && password.length <= 72;
+  const passwordError = completed === results.length ? getNewPasswordError(password) : undefined;
+  const ready = completed === results.length && !passwordError;
 
   return (
-    <div className="-mt-1 rounded-xl border border-white/[.08] bg-white/[.035] p-4" aria-live="polite">
+    <div className="-mt-1 rounded-xl border border-white/[.08] bg-white/[.035] p-4" id="register-password-requirements">
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-semibold text-white/75">Seguridad de la contraseña</p>
-          <p className={`mt-1 text-[11px] ${ready ? "text-emerald-300" : password ? "text-amber-300" : "text-white/35"}`}>
-            {ready ? "Lista para usar" : password ? `Cumplís ${completed} de ${results.length} requisitos` : "Completá todos los requisitos"}
+          <p aria-live="polite" className={`mt-1 text-xs ${ready ? "text-emerald-300" : password ? "text-amber-300" : "text-white/60"}`}>
+            {ready ? "Lista para usar" : passwordError ?? (password ? `Cumplís ${completed} de ${results.length} requisitos` : "Completá todos los requisitos")}
           </p>
         </div>
-        <span className="text-[11px] tabular-nums text-white/35">{password.length}/72</span>
       </div>
-      <div className="mt-3 grid grid-cols-5 gap-1.5" aria-hidden="true">
+      <div className="mt-3 grid grid-cols-6 gap-1.5" aria-hidden="true">
         {results.map(({ label, met }) => <span className={`h-1.5 rounded-full transition-colors ${met ? "bg-emerald-400" : "bg-white/10"}`} key={label} />)}
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {results.map(({ label, met }) => (
-          <p className={`flex items-start gap-2 text-[11px] leading-4 transition-colors ${met ? "text-emerald-300" : "text-white/40"}`} key={label}>
-            <span className={`mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border text-[9px] ${met ? "border-emerald-400 bg-emerald-400 text-[#071b17]" : "border-white/20"}`}>{met ? "✓" : ""}</span>
+          <p className={`flex items-start gap-2 text-xs leading-4 transition-colors ${met ? "text-emerald-300" : "text-white/65"}`} key={label}>
+            <span aria-hidden="true" className={`mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border text-[9px] ${met ? "border-emerald-400 bg-emerald-400 text-[#071b17]" : "border-white/30"}`}>{met ? "✓" : ""}</span>
             {label}
           </p>
         ))}
@@ -468,8 +434,8 @@ function validateRegistration(form: FormData) {
   if (lastName.length < 2) errors.lastName = "Ingresá al menos 2 caracteres.";
   else if (lastName.length > 60) errors.lastName = "El apellido no puede superar los 60 caracteres.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Ingresá un email válido, sin espacios.";
-  if (password.length > 72) errors.password = "La contraseña no puede superar los 72 caracteres.";
-  else if (!passwordRules.every((rule) => rule.test(password))) errors.password = "La contraseña todavía no cumple todos los requisitos.";
+  const passwordError = getNewPasswordError(password);
+  if (passwordError) errors.password = passwordError;
   if (!confirmation) errors.passwordConfirmation = "Repetí la contraseña para evitar errores.";
   else if (password !== confirmation) errors.passwordConfirmation = "Las contraseñas no coinciden.";
   if (storeName.length < 2) errors.storeName = "Ingresá al menos 2 caracteres.";
@@ -483,7 +449,6 @@ function validateRegistration(form: FormData) {
 function friendlyValidationMessage(field: string, message: string) {
   const messages: Record<string, string> = {
     email: "Ingresá un email válido, sin espacios.",
-    password: "La contraseña debe tener 8 caracteres o más e incluir mayúscula, minúscula, número y símbolo.",
     firstName: "Revisá el nombre ingresado.",
     lastName: "Revisá el apellido ingresado.",
     storeName: "Revisá el nombre de la tienda.",
@@ -503,7 +468,6 @@ function Field({
   onChange,
   placeholder,
   prefix,
-  trailing,
   type = "text",
   value,
 }: {
@@ -517,7 +481,6 @@ function Field({
   onChange?: (value: string) => void;
   placeholder: string;
   prefix?: string;
-  trailing?: React.ReactNode;
   type?: string;
   value?: string;
 }) {
@@ -548,7 +511,6 @@ function Field({
           type={type}
           value={value}
         />
-        {trailing}
       </span>
       {error && <span className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-red-300" id={errorId} role="alert"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{error}</span>}
     </label>

@@ -1,14 +1,14 @@
 import { z } from "zod";
 
+import { newPasswordTextSchema } from "./password.js";
+
 const email = z.email("Ingresá un email válido").trim().toLowerCase().max(254, "El email es demasiado largo");
-export const newPasswordSchema = z
-  .string()
+export const newPasswordSchema = newPasswordTextSchema
   .min(8, "La contraseña debe tener al menos 8 caracteres")
-  .max(72, "La contraseña no puede superar los 72 caracteres")
   .regex(/[a-z]/, "La contraseña debe incluir una letra minúscula")
   .regex(/[A-Z]/, "La contraseña debe incluir una letra mayúscula")
   .regex(/\d/, "La contraseña debe incluir un número")
-  .regex(/[^A-Za-z0-9]/, "La contraseña debe incluir un símbolo");
+  .regex(/[^A-Za-z0-9\s\u0085]/u, "La contraseña debe incluir un símbolo");
 const loginPassword = z.string().min(1).max(72);
 export const tenantSlug = z
   .string()

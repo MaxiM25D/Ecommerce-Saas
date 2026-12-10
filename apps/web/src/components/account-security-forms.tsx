@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 
 import { ApiError, apiRequest } from "@/lib/api";
+import { getNewPasswordError, staffPasswordHint } from "@/lib/password-policy";
+import { PasswordField } from "./password-field";
 
 const inputClass =
   "min-w-0 flex-1 bg-transparent py-3 text-sm text-white outline-none placeholder:text-white/20";
@@ -82,15 +84,19 @@ export function ResetPasswordForm({ token }: { token: string }) {
   const [error, setError] = useState("");
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
-    const password = String(form.get("password"));
-    if (password !== form.get("confirmation")) {
-      setError("Las contraseñas no coinciden");
-      setBusy(false);
+    const password = String(form.get("password") ?? "");
+    const passwordError = getNewPasswordError(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
+    if (password !== form.get("confirmation")) {
+      setError("Las contraseñas no coinciden.");
+      return;
+    }
+    setBusy(true);
     try {
       await apiRequest("/auth/reset-password", {
         method: "POST",
@@ -136,20 +142,21 @@ export function ResetPasswordForm({ token }: { token: string }) {
     <>
       <Header
         title="Creá una nueva contraseña"
-        description="Usá 8 caracteres o más, con mayúscula, minúscula, número y símbolo."
+        description="Elegí la contraseña que vas a usar para volver a ingresar."
       />
       <form className="mt-7 space-y-4" onSubmit={submit}>
-        <Field
+        <PasswordField
+          autoComplete="new-password"
+          hint={staffPasswordHint}
           label="Nueva contraseña"
           name="password"
-          type="password"
-          placeholder="8 caracteres, mayúscula, número y símbolo"
+          variant="dark"
         />
-        <Field
+        <PasswordField
+          autoComplete="new-password"
           label="Repetir contraseña"
           name="confirmation"
-          type="password"
-          placeholder="Repetí la contraseña"
+          variant="dark"
         />
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <Submit busy={busy} label="Guardar contraseña" />
@@ -253,15 +260,27 @@ export function InvitationAcceptance({ token }: { token: string }) {
   }, [token]);
   async function accept(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
+    const password = String(form.get("password") ?? "");
+    if (!invitation?.existingUser) {
+      const passwordError = getNewPasswordError(password);
+      if (passwordError) {
+        setError(passwordError);
+        return;
+      }
+      if (password !== form.get("confirmation")) {
+        setError("Las contraseñas no coinciden.");
+        return;
+      }
+    }
+    setBusy(true);
     try {
       await apiRequest("/auth/invitations/accept", {
         method: "POST",
         body: JSON.stringify({
           token,
-          password: form.get("password"),
+          password,
           ...(!invitation?.existingUser
             ? {
                 firstName: form.get("firstName"),
@@ -312,16 +331,16 @@ export function InvitationAcceptance({ token }: { token: string }) {
             <Field label="Apellido" name="lastName" placeholder="Tu apellido" />
           </div>
         )}
-        <Field
-          label={
-            invitation.existingUser
-              ? "Tu contraseña actual"
-              : "Creá una contraseña"
-          }
+        <PasswordField
+          autoComplete={invitation.existingUser ? "current-password" : "new-password"}
+          hint={invitation.existingUser ? undefined : staffPasswordHint}
+          label={invitation.existingUser ? "Contraseña actual" : "Nueva contraseña"}
           name="password"
-          type="password"
-          placeholder={invitation.existingUser ? "Tu contraseña actual" : "8 caracteres, mayúscula, número y símbolo"}
+          variant="dark"
         />
+        {!invitation.existingUser && (
+          <PasswordField autoComplete="new-password" label="Repetir contraseña" name="confirmation" variant="dark" />
+        )}
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <Submit busy={busy} label="Aceptar invitación" />
       </form>
@@ -399,7 +418,7 @@ function Submit({ busy, label }: { busy: boolean; label: string }) {
 }
 function ErrorMessage({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mt-4 flex gap-2 rounded-xl border border-red-400/15 bg-red-400/10 px-4 py-3 text-sm text-red-200">
+    <p className="mt-4 flex gap-2 rounded-xl border border-red-400/15 bg-red-400/10 px-4 py-3 text-sm text-red-200" role="alert">
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
       {children}
     </p>

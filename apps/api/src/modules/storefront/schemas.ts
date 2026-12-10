@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { newPasswordTextSchema } from "../auth/password.js";
+
 export const storefrontProductsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(48).default(24),
@@ -17,7 +19,7 @@ export const storefrontProductsQuerySchema = z.object({
 export const customerRegisterSchema = z
   .object({
     email: z.email().trim().toLowerCase().max(254),
-    password: z.string().min(10).max(72),
+    password: newPasswordTextSchema.min(10, "La contraseña debe tener al menos 10 caracteres"),
     firstName: z.string().trim().min(2).max(60),
     lastName: z.string().trim().min(2).max(60),
     phone: z.string().trim().min(6).max(30).optional(),
