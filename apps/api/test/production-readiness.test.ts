@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import request from "supertest";
 
 import { app } from "../src/app.js";
+import { environment } from "../src/config.js";
 import { database } from "../src/database.js";
 
 after(async () => { await database.$disconnect(); });
@@ -28,4 +29,23 @@ test("rechaza mutaciones originadas fuera de la web configurada", async () => {
     .send({});
   assert.equal(response.status, 403);
   assert.equal(response.body.message, "Origen no permitido");
+});
+
+test("acepta alias locales del mismo puerto solo en desarrollo", async () => {
+  const { NODE_ENV, WEB_URL } = environment;
+  try {
+    environment.NODE_ENV = "development";
+    environment.WEB_URL = "http://localhost:3000";
+    const route = "/api/auth/register";
+    for (const origin of ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"]) {
+      await request(app).options(route).set("origin", origin)
+        .set("access-control-request-method", "POST").expect("access-control-allow-origin", origin).expect(204);
+      await request(app).post(route).set("origin", origin).send({}).expect(400);
+    }
+    await request(app).post(route).set("origin", "http://127.0.0.1:3001").send({}).expect(403);
+    environment.NODE_ENV = "test";
+    await request(app).post(route).set("origin", "http://127.0.0.1:3000").send({}).expect(403);
+  } finally {
+    Object.assign(environment, { NODE_ENV, WEB_URL });
+  }
 });

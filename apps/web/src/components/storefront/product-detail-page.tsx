@@ -6,7 +6,6 @@ import {
   Check,
   CreditCard,
   Minus,
-  PackageCheck,
   Plus,
   ShieldCheck,
   ShoppingBag,
@@ -200,19 +199,8 @@ function ProductDetail({
               </select>
             </label>
           )}
-          <div className="mt-7 flex items-center gap-2 text-sm">
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${availableStock > 0 ? "bg-emerald-500" : "bg-red-500"}`}
-            />
-            <span className="font-medium">
-              {availableStock > 0
-                ? `${availableStock} unidades disponibles`
-                : "Producto sin stock"}
-            </span>
-          </div>
-
-          {availableStock > 0 && (
-            <div className="mt-6 grid grid-cols-[7.5rem_minmax(0,1fr)] gap-2.5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3">
+          {availableStock > 0 ? (
+            <div className="mt-7 grid grid-cols-[7.5rem_minmax(0,1fr)] gap-2.5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3">
               <div className="flex min-h-12 items-center justify-between rounded-full border border-stone-300 bg-white px-1 sm:px-2">
                 <button
                   aria-label="Reducir cantidad"
@@ -245,15 +233,13 @@ function ProductDetail({
                 {added ? <><Check size={17} /> ¡Agregado!</> : <><ShoppingBag size={17} /> Agregar al carrito</>}
               </button>
             </div>
-          )}
+          ) : <p className="mt-7 text-sm font-medium text-stone-600">Producto sin stock</p>}
 
           <div className="mt-9 grid gap-3 border-t border-stone-200 pt-7 sm:grid-cols-2">
             <InfoCard icon={<ShieldCheck size={18} />} title="Compra segura" text="Tus datos están protegidos" />
-            <InfoCard icon={<PackageCheck size={18} />} title="Stock actualizado" text={`${availableStock} disponibles`} />
             {store.paymentMethods.mercadoPago && <InfoCard icon={<CreditCard size={18} />} title="Mercado Pago" text="Pagá desde su plataforma" />}
             {store.paymentMethods.bankTransfer && <InfoCard icon={<CreditCard size={18} />} title="Transferencia" text="Comprobante protegido" />}
           </div>
-          <p className="mt-5 text-xs text-stone-400">SKU: {product.sku}</p>
         </section>
       </div>
     </main>

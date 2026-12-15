@@ -117,21 +117,24 @@ function Catalog({ store }: { store: PublicStore }) {
       )}
 
       {(store.categories ?? []).length > 0 && (
-        <section className="mx-auto max-w-7xl px-5 pt-14 sm:px-6 sm:pt-20 lg:px-8">
-          <p className="text-xs font-bold uppercase tracking-[0.2em]" style={{ color: primaryColor }}>Explorá por categoría</p>
-          <h2 className="mt-3 text-3xl font-semibold tracking-[-0.035em] sm:text-4xl">Encontrá más rápido</h2>
-          <div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {(store.categories ?? []).slice(0, 6).map((item, index) => (
-              <Link
-                className="group flex min-h-28 items-end justify-between rounded-[var(--store-radius)] border border-[var(--store-secondary-border)] bg-white p-5 transition hover:-translate-y-0.5 hover:shadow-lg"
-                href={`/tienda/${store.slug}/categoria/${item.slug}`}
-                key={item.id}
-              >
-                <span><span className="block text-[10px] font-bold uppercase tracking-[0.16em] text-stone-400">0{index + 1}</span><strong className="mt-2 block text-lg">{item.name}</strong><span className="mt-1 block text-xs text-stone-400">{item._count.products} productos</span></span>
-                <span className="grid h-9 w-9 place-items-center rounded-full bg-[var(--store-secondary-soft-strong)] text-[var(--store-secondary)] transition group-hover:bg-[var(--store-secondary)] group-hover:text-[var(--store-secondary-foreground)]"><ArrowRight size={16} /></span>
-              </Link>
+        <section aria-labelledby="catalog-category-title" className="mx-auto max-w-7xl px-5 pt-12 sm:px-6 sm:pt-16 lg:px-8">
+          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl" id="catalog-category-title">Encontrá más rápido</h2>
+          <ul className="mt-4 grid gap-2.5 min-[380px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {(store.categories ?? []).slice(0, 6).map((item) => (
+              <li className="min-w-0" key={item.id}>
+                <Link
+                  className="group flex h-full min-h-14 items-center justify-between gap-2 rounded-[var(--store-radius)] border border-[var(--store-secondary-border)] bg-white px-3 py-2.5 transition-colors hover:bg-[var(--store-secondary-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--store-secondary)] sm:px-4"
+                  href={`/tienda/${store.slug}/categoria/${item.slug}`}
+                >
+                  <span className="min-w-0">
+                    <strong className="block wrap-break-word text-sm font-semibold">{item.name}</strong>
+                    <span className="block text-xs text-stone-600">{item._count.products} {item._count.products === 1 ? "producto" : "productos"}</span>
+                  </span>
+                  <ArrowRight aria-hidden="true" className="shrink-0 text-[var(--store-secondary)] transition-transform motion-safe:group-hover:translate-x-0.5" size={16} />
+                </Link>
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       )}
 

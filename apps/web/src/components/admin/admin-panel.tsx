@@ -196,7 +196,7 @@ export function AdminPanel({
   const content = {
     dashboard: <DashboardView onNavigate={selectTab} />,
     categories: <CategoriesView onOpenProducts={() => selectTab("products")} role={session.role} />,
-    products: <ProductsView onOpenCategories={() => selectTab("categories")} role={session.role} />,
+    products: <ProductsView onOpenCategories={() => selectTab("categories")} role={session.role} tenantSlug={session.tenant.slug} userEmail={session.user.email} />,
     orders: <OrdersView role={session.role} />,
     customers: <CustomersView />,
     management: <ManagementView role={session.role} />,

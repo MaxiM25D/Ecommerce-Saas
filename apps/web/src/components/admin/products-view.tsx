@@ -9,6 +9,7 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
 import type { Category, Product, Role } from "./types";
 import { EmptyState, Field as GuidedField, GuideLink, Tip, panelStyles as styles } from "./guided-panel";
+import { ProductSkuField } from "./product-sku-field";
 
 const money = new Intl.NumberFormat("es-AR", {
   style: "currency",
@@ -28,8 +29,29 @@ type ImportPreview = {
   sample: Array<{ row: number; sku: string; name: string; priceInCents: number; stock: number; action: "CREATE" | "UPDATE" }>;
 };
 
-export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () => void; role: Role }) {
+type ProductDraft = { fields: Record<string, string>; open: boolean; hadFiles: boolean };
+
+function readDraft(key: string): ProductDraft | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const draft = JSON.parse(raw) as ProductDraft | null;
+    return draft && typeof draft.open === "boolean" && typeof draft.hadFiles === "boolean" && draft.fields &&
+      !Array.isArray(draft.fields) && typeof draft.fields === "object" && Object.values(draft.fields).every((value) => typeof value === "string")
+      ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: {
+  onOpenCategories: () => void;
+  role: Role;
+  tenantSlug: string;
+  userEmail: string;
+}) {
   const canManage = role !== "STAFF";
+  const draftKey = "infinityshop:product-draft:" + JSON.stringify([tenantSlug, userEmail]);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [pagination, setPagination] = useState({ page: 1, pageSize: 25, total: 0, totalPages: 1 });
@@ -46,6 +68,10 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
   const [visibilityFilter, setVisibilityFilter] = useState("ALL");
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [imageFileNames, setImageFileNames] = useState<string[]>([]);
+  const [draft, setDraft] = useState<ProductDraft | null>(null);
+  const [draftError, setDraftError] = useState(false);
+  const [missingFiles, setMissingFiles] = useState(false);
+  const [editingDirty, setEditingDirty] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importMode, setImportMode] = useState<ImportMode>("CREATE_ONLY");
@@ -85,12 +111,67 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
     return () => window.clearTimeout(timeout);
   }, [loadProducts]);
   useEffect(() => {
+    if (!canManage) return;
+    const timeout = window.setTimeout(() => {
+      const saved = readDraft(draftKey);
+      if (!saved) return;
+      setDraft(saved);
+      if (saved.open) {
+        setMissingFiles(saved.hadFiles);
+        setShowForm(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timeout);
+  }, [canManage, draftKey]);
+
+  useEffect(() => () => imagePreviews.forEach((url) => URL.revokeObjectURL(url)), [imagePreviews]);
+
+  useEffect(() => {
+    if (!showForm || !(busy || editingDirty || draftError || imageFileNames.length)) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [showForm, busy, editingDirty, draftError, imageFileNames.length]);
+
+  const saveDraft = useCallback((value: ProductDraft | null) => {
+    setDraft(value);
+    try {
+      if (value) sessionStorage.setItem(draftKey, JSON.stringify(value));
+      else sessionStorage.removeItem(draftKey);
+      setDraftError(false);
+    } catch {
+      setDraftError(true);
+    }
+  }, [draftKey]);
+
+  const closeForm = useCallback(async () => {
+    if (busy) return;
+    if (editingDirty || imageFileNames.length > 0) {
+      const confirmed = await confirmAction({
+        title: "¿Cerrar el formulario?",
+        description: editing
+          ? "Se perderán los cambios que todavía no guardaste."
+          : "El borrador conserva los campos. Vas a tener que volver a elegir las imágenes de tu equipo.",
+        confirmLabel: "Cerrar formulario",
+      });
+      if (!confirmed) return;
+    }
+    if (!editing && draft) saveDraft({ ...draft, open: false });
+    setImagePreviews([]);
+    setImageFileNames([]);
+    setShowForm(false);
+  }, [busy, draft, editing, editingDirty, imageFileNames.length, saveDraft]);
+
+  useEffect(() => {
     if (!showForm) return;
     const previous = document.body.style.overflow;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setShowForm(false); };
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) void closeForm(); };
     document.body.style.overflow = "hidden"; document.addEventListener("keydown", close);
     return () => { document.body.style.overflow = previous; document.removeEventListener("keydown", close); };
-  }, [showForm]);
+  }, [showForm, closeForm]);
 
   function openForm(product: Product | null) {
     setEditing(product);
@@ -98,6 +179,34 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
     setShowForm(true);
     setImagePreviews([]);
     setImageFileNames([]);
+    setEditingDirty(false);
+    setMissingFiles(!product && Boolean(draft?.hadFiles));
+    if (!product && draft) saveDraft({ ...draft, open: true });
+  }
+
+  function formChanged(event: FormEvent<HTMLFormElement>) {
+    if (editing) {
+      setEditingDirty(true);
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    const hasFiles = form.getAll("imageFiles").some((file) => file instanceof File && file.size > 0);
+    const fields = Object.fromEntries(Array.from(form).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    saveDraft({ fields, open: true, hadFiles: hasFiles || missingFiles });
+  }
+
+  async function discardDraft() {
+    if (busy || !(await confirmAction({
+      title: "¿Descartar el borrador?",
+      description: "Se eliminarán los datos guardados en esta pestaña.",
+      confirmLabel: "Descartar borrador",
+      tone: "danger",
+    }))) return;
+    saveDraft(null);
+    setMissingFiles(false);
+    setImagePreviews([]);
+    setImageFileNames([]);
+    setShowForm(false);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -149,6 +258,7 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
         method: editing ? "PATCH" : "POST",
         body: JSON.stringify(body),
       });
+      if (!editing) saveDraft(null);
       setShowForm(false);
       setEditing(null);
       setImagePreviews([]);
@@ -210,7 +320,7 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
           <h2 className="mt-2 text-2xl font-semibold tracking-tight">Tu catálogo, fácil de mantener</h2>
           <p className="mt-2 text-sm text-[#807384]">Buscá, filtrá y actualizá precio, stock, imágenes y visibilidad.</p>
         </div>
-        {canManage && <div className="flex flex-wrap gap-2"><button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={openImport} type="button"><FileSpreadsheet size={17} /> Importar archivo</button><button className={styles.button} onClick={() => openForm(null)} type="button"><PackagePlus size={17} /> Nuevo producto</button></div>}
+        {canManage && <div className="flex flex-wrap gap-2"><button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={openImport} type="button"><FileSpreadsheet size={17} /> Importar archivo</button><button className={styles.button} onClick={() => openForm(null)} type="button"><PackagePlus size={17} /> {draft ? "Continuar borrador" : "Nuevo producto"}</button></div>}
       </div>
 
       {error && !showForm && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
@@ -299,27 +409,37 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
       )}
 
       {showForm && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/35" role="dialog" aria-modal="true">
-          <button aria-label="Cerrar formulario" className="absolute inset-0" onClick={() => setShowForm(false)} type="button" />
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/35" role="dialog" aria-modal="true" aria-labelledby="product-form-title">
+          <button aria-label="Cerrar formulario" className="absolute inset-0" disabled={busy} onClick={() => void closeForm()} type="button" />
           <aside className="relative h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-2xl sm:p-8">
             <div className="mb-7 flex items-start justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6E3482]">Catálogo</p>
-                <h2 className="mt-1 text-2xl font-semibold">{editing ? "Editar producto" : "Nuevo producto"}</h2>
+                <h2 className="mt-1 text-2xl font-semibold" id="product-form-title">{editing ? "Editar producto" : "Nuevo producto"}</h2>
               </div>
-              <button aria-label="Cerrar" className="grid h-10 w-10 place-items-center rounded-xl bg-[#f5eff8] text-[#6E3482]" onClick={() => setShowForm(false)} type="button">
+              <button aria-label="Cerrar" className="grid h-10 w-10 place-items-center rounded-xl bg-[#f5eff8] text-[#6E3482]" disabled={busy} onClick={() => void closeForm()} type="button">
                 <X size={19} />
               </button>
             </div>
+            {!editing && (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f5eff8] px-4 py-3 text-xs text-[#4b3a50]">
+                <p role="status">{draftError ? "El navegador no pudo guardar el borrador." : draft ? "Borrador guardado en esta pestaña." : "El borrador se guarda en esta pestaña."}</p>
+                {draft && <button className="font-semibold underline disabled:opacity-50" disabled={busy} onClick={() => void discardDraft()} type="button">Descartar borrador</button>}
+              </div>
+            )}
             <ProductForm
+              key={editing?.id ?? "new"}
               categories={categories}
+              draftFields={editing ? undefined : draft?.fields}
               editing={editing}
               error={error}
               busy={busy}
               imageFileNames={imageFileNames}
               imagePreviews={imagePreviews}
+              missingFiles={missingFiles}
+              onChange={formChanged}
               onImagesChange={(files) => {
-                imagePreviews.forEach((url) => URL.revokeObjectURL(url));
+                if (files.length) setMissingFiles(false);
                 setImageFileNames(files.map((file) => file.name));
                 setImagePreviews(files.map((file) => URL.createObjectURL(file)));
               }}
@@ -355,41 +475,58 @@ export function ProductsView({ onOpenCategories, role }: { onOpenCategories: () 
   );
 }
 
-function ProductForm({ categories, editing, error, busy, imageFileNames, imagePreviews, onImagesChange, onSubmit }: { categories: Category[]; editing: Product | null; error: string; busy: boolean; imageFileNames: string[]; imagePreviews: string[]; onImagesChange: (files: File[]) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+function ProductForm({ categories, draftFields, editing, error, busy, imageFileNames, imagePreviews, missingFiles, onChange, onImagesChange, onSubmit }: {
+  categories: Category[];
+  draftFields?: ProductDraft["fields"];
+  editing: Product | null;
+  error: string;
+  busy: boolean;
+  imageFileNames: string[];
+  imagePreviews: string[];
+  missingFiles: boolean;
+  onChange: (event: FormEvent<HTMLFormElement>) => void;
+  onImagesChange: (files: File[]) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  const [initial] = useState(draftFields);
+  const initialValue = (name: string, fallback?: string) => initial?.[name] ?? fallback;
+  const [categoryId, setCategoryId] = useState(initialValue("categoryId", editing?.categoryId ?? "") ?? "");
   return (
-    <form className="space-y-7" key={editing?.id ?? "new"} onSubmit={onSubmit}>
+    <form className="space-y-7" onChange={onChange} onSubmit={onSubmit}>
+      <fieldset className="min-w-0 space-y-7" disabled={busy}>
       <FormSection title="1. Información básica" help="Estos datos identifican el producto en el panel y en tu tienda.">
       <div className="grid gap-5 sm:grid-cols-2">
-        <ProductField defaultValue={editing?.name} label="Nombre del producto" help="Es el título principal que verá tu cliente." example="Ejemplo: Cinturón Toro" name="name" placeholder="Cinturón Toro" />
-        <ProductField defaultValue={editing?.sku} label="Código interno (SKU)" help="Debe ser único. Te sirve para identificarlo en pedidos y stock." example="Ejemplo: CIN-TOR-001" name="sku" placeholder="CIN-TOR-001" />
+        <ProductField defaultValue={initialValue("name", editing?.name)} label="Nombre del producto" help="Es el título principal que verá tu cliente." example="Ejemplo: Cinturón Toro" name="name" placeholder="Cinturón Toro" />
+        <ProductSkuField categoryId={categoryId} defaultValue={initialValue("sku", editing?.sku)} productId={editing?.id} />
       </div>
-      <ProductField defaultValue={editing?.slug} label="Dirección del producto (opcional)" help="Es la parte final de la URL. Si la dejás vacía, se genera desde el nombre." example="Ejemplo: /producto/cinturon-toro" name="slug" placeholder="cinturon-toro" required={false} />
-      <GuidedField label="Categoría" help="Ayuda a tus clientes a navegar y filtrar el catálogo." example="Ejemplo: Cinturones"><select defaultValue={editing?.categoryId ?? ""} name="categoryId">
+      <ProductField defaultValue={initialValue("slug", editing?.slug)} label="Dirección del producto (opcional)" help="Es la parte final de la URL. Si la dejás vacía, se genera desde el nombre." example="Ejemplo: /producto/cinturon-toro" name="slug" placeholder="cinturon-toro" required={false} />
+      <GuidedField label="Categoría" help="Ayuda a tus clientes a navegar y filtrar el catálogo." example="Ejemplo: Cinturones"><select value={categoryId} name="categoryId" onChange={(event) => setCategoryId(event.target.value)}>
           <option value="">Sin categoría</option>
+          {categoryId && !categories.some((category) => category.id === categoryId) && <option value={categoryId}>Categoría guardada</option>}
           {categories.map((category) => (
             <option key={category.id} value={category.id}>
               {category.name}
             </option>
           ))}
         </select></GuidedField>
-      <GuidedField label="Descripción" help="Explicá materiales, medidas, beneficios o cuidados. Ayuda al cliente a decidir." example="Ejemplo: Cuero vacuno, hebilla metálica y ancho de 3 cm."><textarea defaultValue={editing?.description ?? ""} name="description" placeholder="Describí el producto con información útil" /></GuidedField>
+      <GuidedField label="Descripción" help="Explicá materiales, medidas, beneficios o cuidados. Ayuda al cliente a decidir." example="Ejemplo: Cuero vacuno, hebilla metálica y ancho de 3 cm."><textarea defaultValue={initialValue("description", editing?.description ?? "")} name="description" placeholder="Describí el producto con información útil" /></GuidedField>
       </FormSection>
 
       <FormSection title="2. Precio e inventario" help="Indicá cuánto cuesta y cuántas unidades hay disponibles.">
       <div className="grid gap-5 sm:grid-cols-2">
-        <ProductField defaultValue={editing ? String(editing.priceInCents / 100) : undefined} label="Precio de lista" help="Se usa para Mercado Pago, tarjetas y como precio principal." example="Ejemplo: 45000" min="0" name="price" placeholder="45000" step="0.01" type="number" />
-        <ProductField defaultValue={editing ? String(editing.stock) : undefined} label="Unidades disponibles" help="El sistema descuenta stock cuando se reserva o confirma una compra." example="Ejemplo: 10" min="0" name="stock" placeholder="10" step="1" type="number" />
+        <ProductField defaultValue={initialValue("price", editing ? String(editing.priceInCents / 100) : undefined)} label="Precio de lista" help="Se usa para Mercado Pago, tarjetas y como precio principal." example="Ejemplo: 45000" min="0" name="price" placeholder="45000" step="0.01" type="number" />
+        <ProductField defaultValue={initialValue("stock", editing ? String(editing.stock) : undefined)} label="Unidades disponibles" help="El sistema descuenta stock cuando se reserva o confirma una compra." example="Ejemplo: 10" min="0" name="stock" placeholder="10" step="1" type="number" />
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
-        <ProductField defaultValue={editing?.brand ?? ""} label="Marca (opcional)" help="Permite identificar el fabricante o la línea del producto." example="Ejemplo: InfinityDev" name="brand" placeholder="InfinityDev" required={false} />
-        <ProductField defaultValue={editing?.tags.join(", ") ?? ""} label="Etiquetas (opcional)" help="Separalas con comas. Sirven para destacar características." example="Ejemplo: cuero, negro, artesanal" name="tags" placeholder="cuero, negro, artesanal" required={false} />
+        <ProductField defaultValue={initialValue("brand", editing?.brand ?? "")} label="Marca (opcional)" help="Permite identificar el fabricante o la línea del producto." example="Ejemplo: InfinityDev" name="brand" placeholder="InfinityDev" required={false} />
+        <ProductField defaultValue={initialValue("tags", editing?.tags.join(", ") ?? "")} label="Etiquetas (opcional)" help="Separalas con comas. Sirven para destacar características." example="Ejemplo: cuero, negro, artesanal" name="tags" placeholder="cuero, negro, artesanal" required={false} />
       </div>
       <div className="mt-5 rounded-2xl border border-[#ddcfe3] bg-[#fbf8fc] p-5">
         <h4 className="text-sm font-semibold text-[#4b3a50]">Precios especiales opcionales</h4>
         <p className="mt-1 text-xs leading-5 text-[#807384]">Dejalos vacíos para usar el porcentaje general configurado en Mi tienda → Cobros.</p>
         <div className="mt-4 grid gap-5 sm:grid-cols-2">
-          <ProductField defaultValue={editing?.bankTransferPriceInCents !== null && editing?.bankTransferPriceInCents !== undefined ? String(editing.bankTransferPriceInCents / 100) : undefined} label="Precio por transferencia" help="Debe ser igual o menor al precio de lista." example="Ejemplo: 42000" min="0" name="bankTransferPrice" placeholder="Usar descuento general" required={false} step="0.01" type="number" />
-          <ProductField defaultValue={editing?.cashPriceInCents !== null && editing?.cashPriceInCents !== undefined ? String(editing.cashPriceInCents / 100) : undefined} label="Precio en efectivo" help="Se aplica en Gestión y al retirar, si está habilitado." example="Ejemplo: 40000" min="0" name="cashPrice" placeholder="Usar descuento general" required={false} step="0.01" type="number" />
+          <ProductField defaultValue={initialValue("bankTransferPrice", editing?.bankTransferPriceInCents != null ? String(editing.bankTransferPriceInCents / 100) : undefined)} label="Precio por transferencia" help="Debe ser igual o menor al precio de lista." example="Ejemplo: 42000" min="0" name="bankTransferPrice" placeholder="Usar descuento general" required={false} step="0.01" type="number" />
+          <ProductField defaultValue={initialValue("cashPrice", editing?.cashPriceInCents != null ? String(editing.cashPriceInCents / 100) : undefined)} label="Precio en efectivo" help="Se aplica en Gestión y al retirar, si está habilitado." example="Ejemplo: 40000" min="0" name="cashPrice" placeholder="Usar descuento general" required={false} step="0.01" type="number" />
         </div>
       </div>
       </FormSection>
@@ -397,15 +534,16 @@ function ProductForm({ categories, editing, error, busy, imageFileNames, imagePr
       <FormSection title="3. Datos para el envío" help="Cargá las medidas del producto ya embalado. Se usan para calcular tarifas y validar qué transportistas pueden llevarlo.">
       <Tip title="Cómo medirlo">Indicá el peso real en kilogramos y las medidas exteriores del paquete en centímetros. Si el producto tiene variantes, más adelante podrás sobrescribir estos valores en cada variante.</Tip>
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <ProductField defaultValue={editing?.weightInGrams ? String(editing.weightInGrams / 1000) : undefined} label="Peso embalado (kg)" help="Incluí caja y protección." example="Ejemplo: 0,5" min="0.001" name="weightKg" placeholder="0.5" required={false} step="0.001" type="number" />
-        <ProductField defaultValue={editing?.lengthInMm ? String(editing.lengthInMm / 10) : undefined} label="Largo (cm)" help="Lado más largo del paquete." example="Ejemplo: 30" min="0.1" name="lengthCm" placeholder="30" required={false} step="0.1" type="number" />
-        <ProductField defaultValue={editing?.widthInMm ? String(editing.widthInMm / 10) : undefined} label="Ancho (cm)" help="Medida exterior del paquete." example="Ejemplo: 20" min="0.1" name="widthCm" placeholder="20" required={false} step="0.1" type="number" />
-        <ProductField defaultValue={editing?.heightInMm ? String(editing.heightInMm / 10) : undefined} label="Alto (cm)" help="Medida exterior del paquete." example="Ejemplo: 10" min="0.1" name="heightCm" placeholder="10" required={false} step="0.1" type="number" />
+        <ProductField defaultValue={initialValue("weightKg", editing?.weightInGrams ? String(editing.weightInGrams / 1000) : undefined)} label="Peso embalado (kg)" help="Incluí caja y protección." example="Ejemplo: 0,5" min="0.001" name="weightKg" placeholder="0.5" required={false} step="0.001" type="number" />
+        <ProductField defaultValue={initialValue("lengthCm", editing?.lengthInMm ? String(editing.lengthInMm / 10) : undefined)} label="Largo (cm)" help="Lado más largo del paquete." example="Ejemplo: 30" min="0.1" name="lengthCm" placeholder="30" required={false} step="0.1" type="number" />
+        <ProductField defaultValue={initialValue("widthCm", editing?.widthInMm ? String(editing.widthInMm / 10) : undefined)} label="Ancho (cm)" help="Medida exterior del paquete." example="Ejemplo: 20" min="0.1" name="widthCm" placeholder="20" required={false} step="0.1" type="number" />
+        <ProductField defaultValue={initialValue("heightCm", editing?.heightInMm ? String(editing.heightInMm / 10) : undefined)} label="Alto (cm)" help="Medida exterior del paquete." example="Ejemplo: 10" min="0.1" name="heightCm" placeholder="10" required={false} step="0.1" type="number" />
       </div>
       </FormSection>
 
       <FormSection title="4. Imágenes" help="La primera imagen se usa como portada del producto. Podés cargar hasta 8.">
       <Tip title="Forma recomendada">Usá el botón para subir imágenes desde tu equipo. El campo de URL queda como alternativa si una imagen ya está publicada en Internet.</Tip>
+      {missingFiles && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">Volvé a seleccionar las imágenes que habías elegido desde tu equipo.</p>}
       <div>
         <span className="mb-1.5 block text-sm font-semibold text-[#4b3a50]">1. Subir imágenes desde tu equipo</span>
         <p className="mb-3 text-xs leading-5 text-[#807384]">Formatos JPG, PNG, WEBP o AVIF. Máximo 5 MB por imagen.</p>
@@ -418,15 +556,15 @@ function ProductForm({ categories, editing, error, busy, imageFileNames, imagePr
           ))}
         </div>
       )}
-      <div className="border-t border-[#eee9ef] pt-5"><GuidedField label="2. URLs de imágenes (opcional)" help="Alternativa para imágenes que ya están publicadas. Pegá una URL completa por línea." example="Ejemplo: https://misitio.com/cinturon.jpg"><textarea defaultValue={editing?.images.join("\n")} name="images" placeholder="https://.../producto.jpg" /></GuidedField></div>
+      <div className="border-t border-[#eee9ef] pt-5"><GuidedField label="2. URLs de imágenes (opcional)" help="Alternativa para imágenes que ya están publicadas. Pegá una URL completa por línea." example="Ejemplo: https://misitio.com/cinturon.jpg"><textarea defaultValue={initialValue("images", editing?.images.join("\n"))} name="images" placeholder="https://.../producto.jpg" /></GuidedField></div>
       </FormSection>
 
       <FormSection title="5. Publicación" help="Elegí si ya puede verse y si querés mostrarlo en lugares destacados.">
       <div className="grid gap-4 sm:grid-cols-2">
-        <ProductField defaultValue={String(editing?.featuredOrder ?? 0)} label="Orden entre destacados" help="Los números menores aparecen primero. 0 es la primera posición." example="Ejemplo: 0" min="0" name="featuredOrder" placeholder="0" type="number" />
+        <ProductField defaultValue={initialValue("featuredOrder", String(editing?.featuredOrder ?? 0))} label="Orden entre destacados" help="Los números menores aparecen primero. 0 es la primera posición." example="Ejemplo: 0" min="0" name="featuredOrder" placeholder="0" type="number" />
         <label className="flex items-center justify-between rounded-xl border border-[#e6dfe8] bg-[#fdfcfe] px-4 py-3">
           <span><span className="text-sm font-semibold">Producto destacado</span><span className="mt-1 block text-xs text-[#807384]">Mostralo con mayor visibilidad.</span></span>
-          <input className="accent-[#6E3482]" defaultChecked={editing?.featured ?? false} name="featured" type="checkbox" />
+          <input className="accent-[#6E3482]" defaultChecked={initial ? initial.featured === "on" : (editing?.featured ?? false)} name="featured" type="checkbox" />
         </label>
       </div>
       <label className="flex items-center justify-between rounded-xl border border-[#e6dfe8] bg-[#fdfcfe] px-4 py-3">
@@ -434,9 +572,10 @@ function ProductForm({ categories, editing, error, busy, imageFileNames, imagePr
           <span className="block text-sm font-semibold">Producto activo</span>
           <span className="text-xs text-[#807384]">Si lo desactivás, queda guardado pero tus clientes no pueden verlo.</span>
         </span>
-        <input className="h-5 w-5 accent-[#6E3482]" defaultChecked={editing?.active ?? true} name="active" type="checkbox" />
+        <input className="h-5 w-5 accent-[#6E3482]" defaultChecked={initial ? initial.active === "on" : (editing?.active ?? true)} name="active" type="checkbox" />
       </label>
       </FormSection>
+      </fieldset>
       {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
       <button className={`${styles.button} w-full`} disabled={busy} type="submit">
         {busy ? "Guardando…" : "Guardar producto"}

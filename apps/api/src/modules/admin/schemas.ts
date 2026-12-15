@@ -53,6 +53,12 @@ export const productListQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+export const productSkuQuerySchema = z.object({
+  sku: z.string().trim().toUpperCase().max(64).default(""),
+  categoryId: resourceId.optional(),
+  productId: resourceId.optional(),
+});
+
 export const productImportModeSchema = z.enum(["CREATE_ONLY", "UPSERT"]).default("CREATE_ONLY");
 
 export const createCategorySchema = z

@@ -28,6 +28,7 @@ import {
   dispatchOrderSchema,
   productImportModeSchema,
   productListQuerySchema,
+  productSkuQuerySchema,
   resourceIdSchema,
   updateCategorySchema,
   updateProductSchema,
@@ -244,6 +245,45 @@ adminRouter.get("/products", async (request, response) => {
     pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) },
     summary: { total: all, active, lowStock, limit: subscription?.plan.maxProducts ?? 0 },
   });
+});
+
+const skuSequence = /^(.*?)(\d+)(\D*)$/;
+
+adminRouter.get("/products/sku-suggestions", canManage, async (request, response) => {
+  const { tenant } = getAuthContext(request);
+  const { sku, categoryId, productId } = productSkuQuerySchema.parse(request.query);
+  const prefix = sku.match(skuSequence)?.[1] ?? sku;
+  const numericPrefixes = Array.from("0123456789", (start) => ({ sku: { startsWith: start } }));
+  const [recent, existing] = await Promise.all([
+    database.product.findMany({
+      where: {
+        tenantId: tenant.id,
+        ...(productId ? { id: { not: productId } } : {}),
+        ...(prefix
+          ? { sku: { startsWith: prefix.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const } }
+          : { categoryId, ...(sku ? { OR: numericPrefixes } : {}) }),
+      },
+      select: { sku: true, name: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 5,
+    }),
+    sku ? database.product.findUnique({
+      where: { tenantId_sku: { tenantId: tenant.id, sku } },
+      select: { id: true },
+    }) : null,
+  ]);
+  const sequence = recent[0]?.sku.match(skuSequence);
+  let nextSku: string | null = null;
+  if (sequence) {
+    const [, before, digits, after] = sequence;
+    const candidate = before + (BigInt(digits!) + 1n).toString().padStart(digits!.length, "0") + after;
+    if (candidate.length <= 64 && !await database.product.findUnique({
+      where: { tenantId_sku: { tenantId: tenant.id, sku: candidate } },
+      select: { id: true },
+    })) nextSku = candidate;
+  }
+  response.set("Cache-Control", "private, no-store");
+  response.json({ recent, nextSku, inUse: Boolean(existing && existing.id !== productId) });
 });
 
 adminRouter.post("/products/import/preview", canManage, productImportUpload.single("file"), async (request, response) => {

@@ -44,6 +44,17 @@ app.use((request, response, next) => {
   next();
 });
 app.use(helmet());
+
+const loopbackHosts = ["localhost", "127.0.0.1", "[::1]"];
+
+function isPlatformOrigin(origin: string): boolean {
+  const webUrl = new URL(environment.WEB_URL);
+  if (origin === webUrl.origin) return true;
+  if (environment.NODE_ENV !== "development" || !loopbackHosts.includes(webUrl.hostname)) return false;
+  const port = webUrl.port ? `:${webUrl.port}` : "";
+  return loopbackHosts.some((host) => origin === `${webUrl.protocol}//${host}${port}`);
+}
+
 async function isVerifiedStoreOrigin(origin: string): Promise<boolean> {
   try {
     const hostname = new URL(origin).hostname.toLowerCase();
@@ -53,15 +64,15 @@ async function isVerifiedStoreOrigin(origin: string): Promise<boolean> {
 
 app.use(cors((request, callback) => {
   const origin = request.get("origin");
-  if (!origin || origin === new URL(environment.WEB_URL).origin) return callback(null, { origin: origin ?? false, credentials: true });
+  if (!origin || isPlatformOrigin(origin)) return callback(null, { origin: origin ?? false, credentials: true });
   if (!request.path.startsWith("/api/storefront/")) return callback(null, { origin: false });
   void isVerifiedStoreOrigin(origin).then((allowed) => callback(null, { origin: allowed ? origin : false, credentials: false })).catch(() => callback(null, { origin: false }));
 }));
 app.use(async (request, _response, next) => {
   if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
     const origin = request.get("origin");
-    const customStoreOrigin = origin && request.path.startsWith("/api/storefront/") ? await isVerifiedStoreOrigin(origin) : false;
-    if (origin && origin !== new URL(environment.WEB_URL).origin && !customStoreOrigin) {
+    if (origin && !isPlatformOrigin(origin) &&
+      !(request.path.startsWith("/api/storefront/") && await isVerifiedStoreOrigin(origin))) {
       next(new HttpError(403, "Origen no permitido"));
       return;
     }

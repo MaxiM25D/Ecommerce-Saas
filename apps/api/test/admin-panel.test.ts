@@ -326,3 +326,29 @@ test("el CRUD elimina recursos propios en orden seguro", async () => {
   assert.equal((await ownerAgent.delete(`/api/admin/categories/${ownerCategoryId}`)).status, 204);
   assert.equal((await ownerAgent.delete(`/api/admin/products/${otherProductId}`)).status, 404);
 });
+
+test("las referencias de SKU muestran la serie de la tienda en orden de alta", async () => {
+  const alpha = await database.tenant.findUniqueOrThrow({ where: { slug: ownerSlug } });
+  const beta = await database.tenant.findUniqueOrThrow({ where: { slug: otherSlug } });
+  const products = [
+    { tenantId: alpha.id, sku: "CAD-003-AB", createdAt: new Date("2026-01-01T10:00:00Z") },
+    { tenantId: alpha.id, sku: "CAD-004-AB", createdAt: new Date("2026-01-01T11:00:00Z") },
+    { tenantId: beta.id, sku: "CAD-005-AB", createdAt: new Date("2026-01-01T12:00:00Z") },
+    { tenantId: alpha.id, sku: "004", createdAt: new Date("2026-01-01T13:00:00Z") },
+  ];
+  await database.product.createMany({ data: products.map((item, index) => ({
+    ...item, slug: `serie-sku-${index}`, name: `Referencia ${index}`, priceInCents: 1000, stock: 0, active: false,
+  })) });
+
+  const route = "/api/admin/products/sku-suggestions";
+  const { body: family } = await ownerAgent.get(route).query({ sku: "cad-005-ab" }).expect(200);
+  assert.deepEqual(family.recent.map(({ sku }: { sku: string }) => sku), ["CAD-004-AB", "CAD-003-AB"]);
+  assert.equal(family.nextSku, "CAD-005-AB");
+  assert.equal(family.inUse, false);
+  const { body: numeric } = await ownerAgent.get(route).query({ sku: "005" }).expect(200);
+  assert.equal(numeric.recent[0].sku, "004");
+  assert.equal(numeric.nextSku, "005");
+  const { body: taken } = await ownerAgent.get(route).query({ sku: "CAD-004-AB" }).expect(200);
+  assert.equal(taken.inUse, true);
+  await staffAgent.get(route).expect(403);
+});
