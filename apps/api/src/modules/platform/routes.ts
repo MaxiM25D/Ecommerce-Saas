@@ -9,6 +9,7 @@ import { database } from "../../database.js";
 import { HttpError } from "../../errors.js";
 import { updateProviderSubscription } from "../../services/saas-billing-provider.js";
 import { getAuthContext, requireSession } from "../auth/session.js";
+import { platformBillingRouter } from "../billing/transfer-routes.js";
 import {
   planCodeSchema,
   startSupportAccessSchema,
@@ -39,6 +40,7 @@ function requirePlatformAdmin(
 }
 
 platformRouter.use(requireSession, requirePlatformAdmin);
+platformRouter.use("/billing", platformBillingRouter);
 
 platformRouter.get("/overview", async (_request, response) => {
   const now = new Date();

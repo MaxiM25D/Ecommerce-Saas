@@ -5,6 +5,7 @@ import { releaseExpiredReservations } from "./services/orders.js";
 import { log } from "./services/logger.js";
 import { processPendingNotifications } from "./services/notifications.js";
 import { processDueBillingCancellations, processExpiredTrials } from "./services/saas-billing.js";
+import { expireManualSubscriptions } from "./services/saas-transfers.js";
 
 const port = environment.PORT ?? environment.API_PORT;
 const server = app.listen(port, "0.0.0.0", () => {
@@ -23,6 +24,8 @@ async function sweepReservations(): Promise<void> {
     if (canceledSubscriptions > 0) log("info", "subscriptions_canceled", { canceledSubscriptions });
     const expiredTrials = await processExpiredTrials();
     if (expiredTrials > 0) log("info", "subscription_trials_expired", { expiredTrials });
+    const expiredTransfers = await expireManualSubscriptions();
+    if (expiredTransfers > 0) log("info", "transfer_subscriptions_expired", { expiredTransfers });
   } catch (error) {
     log("error", "reservation_sweep_failed", { error });
   } finally {

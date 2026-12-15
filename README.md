@@ -99,7 +99,7 @@ En Railway se recomienda `EMAIL_PROVIDER=resend`, `EMAIL_FROM` y `RESEND_API_KEY
 
 ## Funciones SaaS
 
-Cada tenant tiene una suscripción `STARTER` o `PRO`. STARTER cuesta $50.000 ARS/mes e incluye 150 productos y un colaborador; PRO cuesta $70.000 ARS/mes e incluye 1.000 productos y cinco colaboradores. Los límites se verifican dentro de transacciones del servidor. Pedidos, checkout, pagos, seguridad y aislamiento no tienen límites por volumen del plan.
+Las suscripciones nuevas usan el plan `PRO`, con un cupo inicial de 1.500 productos y cinco colaboradores. Superadmin puede ajustar el cupo y el precio del plan. Los límites se verifican dentro de transacciones del servidor. Pedidos, checkout, pagos, seguridad y aislamiento no tienen límites por volumen del plan.
 
 El onboarding inicia una prueba STARTER de 14 días. El OWNER consulta uso, elige plan, sincroniza el estado, programa la cancelación y revisa facturas desde **Plan y uso**. La facturación recurrente usa credenciales propias de InfinityShop, completamente separadas del OAuth de Mercado Pago que cada tenant utiliza para cobrar sus pedidos. `SUPERADMIN` conserva `/platform` para soporte operativo.
 

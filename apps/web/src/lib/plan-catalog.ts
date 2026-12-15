@@ -66,7 +66,7 @@ export const marketingPlans: MarketingPlan[] = [
     priceInCents: 5_000_000,
     currency: "ARS",
     trialDays: 7,
-    capacity: "Hasta 1.000 productos · 5 colaboradores",
+    capacity: "Hasta 1.500 productos · 5 colaboradores",
     featured: true,
     features: [
       "Catálogo, carrito y checkout",

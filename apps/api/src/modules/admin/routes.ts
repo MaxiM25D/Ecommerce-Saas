@@ -341,7 +341,7 @@ adminRouter.post("/products", canManage, async (request, response) => {
       });
       if (!subscription)
         throw new HttpError(409, "La tienda no tiene un plan asignado");
-      assertSubscriptionWritable(subscription.status, subscription.trialEndsAt);
+      assertSubscriptionWritable(subscription.status, subscription.trialEndsAt, subscription);
       const productCount = await transaction.product.count({
         where: { tenantId: tenant.id },
       });

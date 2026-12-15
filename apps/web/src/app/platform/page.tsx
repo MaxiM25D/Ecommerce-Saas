@@ -1,11 +1,11 @@
-import { PlatformPanel } from "@/components/platform/platform-panel";
+import { PlatformPanel, type PlatformSection } from "@/components/platform/platform-panel";
 
-const sections = new Set(["overview", "stores", "plans", "operations", "support"] as const);
+const sections = new Set<PlatformSection>(["overview", "stores", "plans", "billing", "operations", "support"]);
 
 export default async function PlatformPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
-  const requested = typeof query.section === "string" && sections.has(query.section as "overview" | "stores" | "plans" | "operations" | "support")
-    ? query.section as "overview" | "stores" | "plans" | "operations" | "support"
+  const requested = typeof query.section === "string" && sections.has(query.section as PlatformSection)
+    ? query.section as PlatformSection
     : "overview";
   return <PlatformPanel initialSection={requested} />;
 }

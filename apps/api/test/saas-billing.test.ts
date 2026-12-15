@@ -49,7 +49,7 @@ test("onboarding inicia una prueba PRO y expone el único plan comercial", async
   assert.ok(new Date(overview.body.subscription.trialEndsAt) > new Date());
   assert.deepEqual(overview.body.plans.map(({ code }: { code: string }) => code), ["PRO"]);
   assert.equal(overview.body.plans[0].priceInCents, 5_000_000);
-  assert.equal(overview.body.plans[0].maxProducts, 1_000);
+  assert.equal(overview.body.plans[0].maxProducts, 1_500);
   assert.equal(overview.body.plans[0].maxMembers, 6);
   assert.equal(overview.body.billingConfigured, false);
 

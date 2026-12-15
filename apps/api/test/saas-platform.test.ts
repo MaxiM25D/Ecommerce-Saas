@@ -109,7 +109,7 @@ test("SUPERADMIN modifica precio y prueba del plan comercial", async () => {
   await superAgent.patch("/api/platform/plans/PRO").send({ priceInCents: 5_000_000, trialDays: 7, syncExistingSubscriptions: false });
 });
 
-test("PRO admite 1000 productos y cinco colaboradores", async () => {
+test("PRO admite 1500 productos y cinco colaboradores", async () => {
   const invitation = await ownerAgent.post("/api/admin/team").send({ email: memberEmail, role: "STAFF" });
   assert.equal(invitation.status, 201);
   const invitationToken = new URL(invitation.body.invitationUrl).searchParams.get("token");
@@ -121,8 +121,9 @@ test("PRO admite 1000 productos y cinco colaboradores", async () => {
   assert.equal((await ownerAgent.post("/api/admin/team").send({ email: "collaborator-6@example.com", role: "STAFF" })).status, 409);
 
   await database.product.createMany({
-    data: Array.from({ length: 1000 }, (_, index) => ({ tenantId: ownerTenantId, sku: `LIMIT-${index}`, slug: `limit-${index}`, name: `Producto límite ${index}`, priceInCents: 1000, stock: 1 })),
+    data: Array.from({ length: 1499 }, (_, index) => ({ tenantId: ownerTenantId, sku: `LIMIT-${index}`, slug: `limit-${index}`, name: `Producto límite ${index}`, priceInCents: 1000, stock: 1 })),
   });
+  assert.equal((await ownerAgent.post("/api/admin/products").send({ sku: "LIMIT-1500", slug: "limit-1500", name: "Producto 1500", priceInCents: 1000, stock: 1 })).status, 201);
   assert.equal((await ownerAgent.post("/api/admin/products").send({ sku: "LIMIT-EXTRA", slug: "limit-extra", name: "Producto extra", priceInCents: 1000, stock: 1 })).status, 409);
 });
 

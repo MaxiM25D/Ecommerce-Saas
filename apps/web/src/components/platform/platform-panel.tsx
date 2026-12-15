@@ -9,6 +9,7 @@ import { BrandLogo } from "@/components/brand-logo";
 import { EmptyState, Tip, panelStyles as styles } from "@/components/admin/guided-panel";
 import { ApiError, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
+import { PlatformBillingTransfers } from "./billing-transfers";
 
 type Overview = {
   tenants: number; activeTenants: number; users: number;
@@ -39,7 +40,7 @@ type SupportAccessLog = {
   user: { id: string; firstName: string; lastName: string; email: string };
   tenant: { id: string; name: string; slug: string };
 };
-type Section = "overview" | "stores" | "plans" | "operations" | "support";
+export type PlatformSection = "overview" | "stores" | "plans" | "billing" | "operations" | "support";
 
 const money = (amount: number) => new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(amount / 100);
 const dateTime = (value: string) => new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
@@ -53,13 +54,13 @@ const accessDuration = (startedAt: string, endedAt: string | null) => {
 };
 const subscriptionLabels: Record<string, string> = { TRIALING: "Prueba", ACTIVE: "Activa", PAST_DUE: "Pago pendiente", CANCELED: "Cancelada" };
 
-export function PlatformPanel({ initialSection = "overview" }: { initialSection?: Section }) {
+export function PlatformPanel({ initialSection = "overview" }: { initialSection?: PlatformSection }) {
   const router = useRouter();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [supportLogs, setSupportLogs] = useState<SupportAccessLog[]>([]);
-  const [section, setSection] = useState<Section>(initialSection);
+  const [section, setSection] = useState<PlatformSection>(initialSection);
   const [search, setSearch] = useState("");
   const [tenantFilter, setTenantFilter] = useState("ALL");
   const [subscriptionFilter, setSubscriptionFilter] = useState("ALL");
@@ -89,7 +90,7 @@ export function PlatformPanel({ initialSection = "overview" }: { initialSection?
 
   function handleError(caught: unknown) { setError(caught instanceof ApiError ? caught.message : "No se pudo completar la operación"); }
 
-  function selectSection(nextSection: Section) {
+  function selectSection(nextSection: PlatformSection) {
     setSection(nextSection);
     router.replace(`/platform?section=${nextSection}`, { scroll: false });
   }
@@ -215,10 +216,11 @@ export function PlatformPanel({ initialSection = "overview" }: { initialSection?
     { label: "Carritos abandonados", value: overview.abandonedCarts, help: "Carritos marcados como abandonados en toda la plataforma.", icon: Boxes },
   ];
 
-  const nav: Array<{ id: Section; label: string; help: string }> = [
+  const nav: Array<{ id: PlatformSection; label: string; help: string }> = [
     { id: "overview", label: "Vista general", help: "Métricas globales" },
     { id: "stores", label: "Tiendas", help: "Acceso y suscripciones" },
     { id: "plans", label: "Planes", help: "Precios y capacidad" },
+    { id: "billing", label: "Facturación", help: "Cuenta bancaria y transferencias" },
     { id: "operations", label: "Operación", help: "Emails, cobros y dominios" },
     { id: "support", label: "Historial de soporte", help: "Accesos administrativos" },
   ];
@@ -249,6 +251,7 @@ export function PlatformPanel({ initialSection = "overview" }: { initialSection?
       {section === "plans" && <section><div><h2 className="text-xl font-semibold">Plan comercial de InfinityShop</h2><p className="mt-1 text-sm text-[#807384]">Controlá desde acá el precio público y la duración de la prueba. Starter se conserva únicamente para el historial.</p></div><div className="mt-5 grid gap-5 lg:grid-cols-2">{plans.map((plan) => plan.active ? <PlanEditor busy={busy} key={`${plan.id}-${plan.priceInCents}-${plan.trialDays}`} onSave={updateCommercialPlan} plan={plan} /> : <article className={`${styles.card} opacity-70`} key={plan.id}><div className="flex items-start justify-between gap-4"><div><h3 className="text-xl font-semibold">{plan.name}</h3><p className="mt-1 text-xs text-[#807384]">Archivado · solo historial</p></div><span className="rounded-full bg-[#f4eff7] px-2.5 py-1 text-xs font-semibold text-[#6E3482]">{plan._count.subscriptions} tienda{plan._count.subscriptions === 1 ? "" : "s"}</span></div><p className="mt-5 text-3xl font-semibold">{money(plan.priceInCents)}<span className="text-sm font-normal text-[#918495]"> / mes</span></p></article>)}</div><Tip title="Qué cambia al guardar">El precio se publica en registro, landing y Plan y uso, y se envía a las suscripciones vigentes de Mercado Pago. Los días de prueba se aplican a tiendas creadas después del cambio; no se acortan ni extienden pruebas ya iniciadas. Las facturas emitidas conservan su importe histórico.</Tip></section>}
 
       {section === "support" && <SupportHistory filters={{ tenant: supportTenantFilter, user: supportUserFilter, from: supportFrom, to: supportTo }} logs={filteredSupportLogs} onFilter={{ tenant: setSupportTenantFilter, user: setSupportUserFilter, from: setSupportFrom, to: setSupportTo }} tenants={supportTenants} total={supportLogs.length} users={supportUsers} />}
+      {section === "billing" && <PlatformBillingTransfers />}
 
       {section === "operations" && <section className="space-y-6"><div><h2 className="text-xl font-semibold">Salud operativa</h2><p className="mt-1 text-sm text-[#807384]">Detectá rápidamente tareas que necesitan revisión antes de afectar a una tienda.</p></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><OperationalCard icon={MailCheck} label="Emails en cola" value={notificationCount("PENDING") + notificationCount("SENDING")} help="Pendientes o en proceso de envío." alert={notificationCount("FAILED")} alertLabel={`${notificationCount("FAILED")} fallidos`} /><OperationalCard icon={CreditCard} label="Cobros a revisar" value={invoiceCount("PENDING") + invoiceCount("FAILED")} help="Facturas SaaS pendientes o fallidas." alert={invoiceCount("FAILED")} alertLabel={`${invoiceCount("FAILED")} fallidos`} /><OperationalCard icon={Globe2} label="Dominios pendientes" value={domainCount("PENDING")} help="Esperando verificación DNS." alert={domainCount("FAILED")} alertLabel={`${domainCount("FAILED")} fallidos`} /><OperationalCard icon={ShieldCheck} label="Pruebas por vencer" value={overview.trialsEndingSoon} help="Finalizan dentro de los próximos 7 días." /></div><div className="grid gap-5 lg:grid-cols-2"><section className={styles.card}><h3 className="font-semibold">Crecimiento reciente</h3><p className="mt-1 text-xs leading-5 text-[#807384]">Altas creadas durante los últimos 30 días.</p><p className="mt-5 text-4xl font-semibold text-[#49225B]">{overview.newTenantsLast30Days}</p><p className="mt-2 text-xs text-[#918495]">tienda{overview.newTenantsLast30Days === 1 ? "" : "s"} nueva{overview.newTenantsLast30Days === 1 ? "" : "s"}</p></section><section className={styles.card}><h3 className="font-semibold">Cómo actuar</h3><div className="mt-4 space-y-3 text-xs leading-5 text-[#807384]"><p><strong className="text-[#4b3a50]">Emails:</strong> los reintentos son automáticos; revisá Resend si aumentan los fallidos.</p><p><strong className="text-[#4b3a50]">Cobros:</strong> confirmá el estado en Mercado Pago antes de modificar una suscripción manualmente.</p><p><strong className="text-[#4b3a50]">Dominios:</strong> pedile al owner que revise los registros DNS indicados en Crecimiento.</p></div><button className="mt-5 inline-flex items-center gap-2 text-xs font-semibold text-[#6E3482]" onClick={() => selectSection("stores")} type="button">Ir a tiendas <span>→</span></button></section></div><Tip title="Lectura operativa">Estos indicadores muestran el estado registrado por InfinityShop. Para investigar un proveedor externo, compará también sus logs y paneles oficiales.</Tip></section>}
     </main>

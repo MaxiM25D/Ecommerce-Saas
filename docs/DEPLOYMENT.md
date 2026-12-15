@@ -90,6 +90,10 @@ https://api.tudominio.com/api/billing/mercadopago/webhook?source_news=webhooks
 
 El backend valida la firma, vuelve a consultar el recurso en Mercado Pago y actualiza suscripción, renovaciones, pagos fallidos e historial de facturas. Nunca reutilizar aquí un access token cifrado perteneciente a una tienda.
 
+### Renovaciones por transferencia
+
+Después de aplicar la migración de facturación, cargá el titular, CUIT y CBU o CVU en **Superadmin → Facturación**, y marcá **Habilitar transferencias**. En esa misma sección, verificá cada comprobante con el movimiento acreditado en la cuenta antes de confirmar el pago. La confirmación renueva el plan y habilita la descarga de la constancia PDF desde **Plan y uso**.
+
 ## 6. Archivos y correo
 
 En producción se recomienda `STORAGE_PROVIDER=cloudinary` y las tres credenciales de Cloudinary. Los comprobantes se suben como recursos autenticados y se entregan mediante enlaces breves.

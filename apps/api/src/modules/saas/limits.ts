@@ -13,9 +13,19 @@ export async function getSubscriptionContext(tenantId: string) {
   return subscription;
 }
 
-export function assertSubscriptionWritable(status: string, trialEndsAt?: Date | null): void {
-  if (status === "TRIALING" && (!trialEndsAt || trialEndsAt <= new Date())) {
+export function assertSubscriptionWritable(status: string, trialEndsAt?: Date | null, billing?: {
+  billingProvider: string | null;
+  currentPeriodTo: Date | null;
+  transferReviewUntil: Date | null;
+}): void {
+  const now = new Date();
+  const underReview = Boolean(billing?.transferReviewUntil && billing.transferReviewUntil > now);
+  if (status === "TRIALING" && (!trialEndsAt || trialEndsAt <= now) && !underReview) {
     throw new HttpError(402, "El período de prueba terminó; elegí un plan para continuar");
+  }
+  if (status === "ACTIVE" && billing?.billingProvider === "BANK_TRANSFER" &&
+    (!billing.currentPeriodTo || billing.currentPeriodTo <= now) && !underReview) {
+    throw new HttpError(402, "El período pagado por transferencia terminó; renová la suscripción para continuar");
   }
   if (!new Set(["ACTIVE", "TRIALING"]).has(status)) {
     throw new HttpError(402, "La suscripción de la tienda necesita regularizarse para continuar");
@@ -30,7 +40,7 @@ export async function requireWritableSubscription(
   try {
     const { tenant } = getAuthContext(request);
     const subscription = await getSubscriptionContext(tenant.id);
-    assertSubscriptionWritable(subscription.status, subscription.trialEndsAt);
+    assertSubscriptionWritable(subscription.status, subscription.trialEndsAt, subscription);
     next();
   } catch (error) {
     next(error);

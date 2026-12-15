@@ -859,6 +859,7 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
         assertSubscriptionWritable(
           subscription.status,
           subscription.trialEndsAt,
+          subscription,
         );
         const productIds = input.items.map(({ productId }) => productId);
         const products = await transaction.product.findMany({

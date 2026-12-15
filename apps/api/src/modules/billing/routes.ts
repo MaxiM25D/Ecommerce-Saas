@@ -6,6 +6,7 @@ import { HttpError } from "../../errors.js";
 import { validateMercadoPagoSignature } from "../../services/mercado-pago.js";
 import {
   cancelBillingSubscription,
+  cancelPendingBillingCheckout,
   getBillingOverview,
   getBillingPaymentProfile,
   startBillingCheckout,
@@ -14,8 +15,10 @@ import {
   syncProviderSubscription,
 } from "../../services/saas-billing.js";
 import { getProviderSubscription } from "../../services/saas-billing-provider.js";
+import { getBillingAlert } from "../../services/saas-transfers.js";
 import { getAuthContext, requireRoles, requireSession, requireVerifiedEmail } from "../auth/session.js";
 import { billingWebhookSchema, cancelBillingSchema, selectBillingPlanSchema } from "./schemas.js";
+import { merchantTransferRouter } from "./transfer-routes.js";
 
 export const billingRouter = Router();
 
@@ -72,6 +75,12 @@ billingRouter.post("/mercadopago/webhook", async (request, response) => {
 });
 
 billingRouter.use(requireSession);
+billingRouter.use("/bank-transfers", merchantTransferRouter);
+
+billingRouter.get("/alert", async (request, response) => {
+  response.set("Cache-Control", "private, no-store");
+  response.json({ alert: await getBillingAlert(getAuthContext(request).tenant.id) });
+});
 
 billingRouter.get("/overview", async (request, response) => {
   response.json(await getBillingOverview(getAuthContext(request).tenant.id));
@@ -94,6 +103,11 @@ billingRouter.post("/sync", requireRoles("OWNER"), async (request, response) => 
 billingRouter.post("/cancel", requireRoles("OWNER"), async (request, response) => {
   const input = cancelBillingSchema.parse(request.body);
   response.json({ subscription: await cancelBillingSubscription(getAuthContext(request).tenant.id, input.immediately) });
+});
+
+billingRouter.post("/cancel-pending", requireRoles("OWNER"), async (request, response) => {
+  await cancelPendingBillingCheckout(getAuthContext(request).tenant.id);
+  response.sendStatus(204);
 });
 
 billingRouter.post("/resume", requireRoles("OWNER"), async (request, response) => {

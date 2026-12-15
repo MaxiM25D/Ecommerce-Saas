@@ -32,6 +32,7 @@ import { DashboardView } from "./dashboard-view";
 import { ProductsView } from "./products-view";
 import { OrdersView } from "./orders-view";
 import { PlanView } from "./plan-view";
+import { BillingAlert } from "./billing-alert";
 import { StoreView } from "./store-view";
 import { TeamView } from "./team-view";
 import { GrowthView } from "./growth-view";
@@ -124,6 +125,7 @@ export function AdminPanel({
     openStore ? "store" : (initialTab ?? "dashboard"),
   );
   const [loading, setLoading] = useState(true);
+  const [billingRevision, setBillingRevision] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [supportEnding, setSupportEnding] = useState(false);
   const [storeSection, setStoreSection] = useState<"identity" | "appearance" | "payments">(initialStoreSection ?? "identity");
@@ -200,7 +202,7 @@ export function AdminPanel({
     management: <ManagementView role={session.role} />,
     growth: <GrowthView onNavigate={selectTab} role={session.role} />,
     team: <TeamView onOpenPlan={() => selectTab("plan")} role={session.role} />,
-    plan: <PlanView onOpenStore={openStoreSection} role={session.role} />,
+    plan: <PlanView emailVerified={session.user.emailVerified} onBillingChanged={() => setBillingRevision((value) => value + 1)} onOpenStore={openStoreSection} role={session.role} />,
     store: (
       <StoreView
         initialSection={storeSection}
@@ -377,6 +379,7 @@ export function AdminPanel({
             <ExternalLink size={14} />
           </Link>
         </header>
+        <BillingAlert key={session.tenant.slug} onOpenPlan={() => selectTab("plan")} revision={billingRevision} />
         {!session.user.emailVerified && (
           <div className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900 sm:px-8 lg:px-10">
             <div className="flex flex-wrap items-center justify-between gap-3">

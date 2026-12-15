@@ -37,6 +37,15 @@ enum SubscriptionStatus {
 
 enum BillingProvider {
   MERCADO_PAGO
+  BANK_TRANSFER
+}
+
+enum SaasTransferStatus {
+  AWAITING_PROOF
+  IN_REVIEW
+  REJECTED
+  PAID
+  CANCELED
 }
 
 enum BillingInvoiceStatus {
@@ -254,11 +263,63 @@ model Subscription {
   plan                   Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
   pendingPlan            Plan?              @relation("PendingSubscriptionPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
   invoices               BillingInvoice[]
+  transfers              SaasTransferPayment[]
+  transferReviewUntil    DateTime?
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 
   @@index([planId, status])
   @@index([pendingPlanId])
+}
+
+model SaasTransferAccount {
+  id           String   @id
+  enabled      Boolean  @default(false)
+  holder       String
+  bank         String
+  taxId        String
+  accountCode  String
+  alias        String?
+  instructions String?
+  updatedById  String
+  updatedAt    DateTime @updatedAt
+}
+
+model SaasTransferPayment {
+  id               String             @id @default(cuid())
+  reference        String             @unique
+  tenantId         String
+  tenantName       String
+  planId           String
+  planCode         PlanCode
+  planName         String
+  amountInCents    Int
+  currency         String
+  status           SaasTransferStatus @default(AWAITING_PROOF)
+  bankAccount      Json
+  originalPeriodTo DateTime?
+  periodFrom       DateTime?
+  periodTo         DateTime?
+  reportedOperation String?
+  bankOperation    String?
+  operationKey     String?            @unique
+  rejectionReason  String?
+  storageProvider  StorageProvider?
+  storageKey       String?
+  originalName     String?
+  mimeType         String?
+  sizeInBytes      Int?
+  requestedById    String
+  submittedAt      DateTime?
+  reviewedById     String?
+  reviewedAt       DateTime?
+  paidAt           DateTime?
+  subscription     Subscription       @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([tenantId, createdAt])
+  @@index([status, submittedAt])
 }
 
 model BillingInvoice {
