@@ -71,7 +71,10 @@ const paymentLabels: Record<string, string> = {
 };
 
 function paymentLabel(order: PublicOrder) {
-  if (order.paymentStatus === "PENDING") return order.receipt ? "Pago en revisión" : "Pago pendiente";
+  if (order.paymentStatus === "PENDING") {
+    if (order.paymentMethod === "CASH") return order.status === "CANCELLED" ? "Pago cancelado" : "Efectivo al retirar";
+    return order.receipt ? "Pago en revisión" : "Pago pendiente";
+  }
   return paymentLabels[order.paymentStatus] ?? order.paymentStatus;
 }
 
@@ -264,6 +267,11 @@ export function OrderStatusPage({ slug, orderId, accessToken }: { slug: string; 
         </div>
 
         <OrderProgress accentColor={accentColor} fulfillmentType={order.fulfillmentType} status={order.status} />
+        {order.paymentMethod === "CASH" && order.status === "READY_FOR_PICKUP" && order.paymentStatus === "PENDING" && (
+          <p className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-sm text-emerald-900">
+            Tu pedido está listo. Pagá <strong>{formatMoney(order.totalInCents, order.currency)}</strong> en efectivo cuando lo retires.
+          </p>
+        )}
 
         {showMercadoPagoRecovery && (
           <section className="mt-6 rounded-[1.75rem] border border-amber-200 bg-amber-50 p-5 sm:p-7">
@@ -511,7 +519,7 @@ function OrderSummary({ order, slug }: { order: PublicOrder; slug: string }) {
         <span className="rounded-full bg-stone-100 px-3 py-1.5 text-[10px] font-bold text-stone-600">
           {order.paymentMethod === "BANK_TRANSFER"
             ? "Transferencia"
-            : "Mercado Pago"}
+            : order.paymentMethod === "CASH" ? "Efectivo" : "Mercado Pago"}
         </span>
       </div>
 

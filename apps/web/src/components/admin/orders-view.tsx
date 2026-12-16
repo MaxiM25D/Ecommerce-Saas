@@ -4,6 +4,7 @@ import { CircleDollarSign, ClipboardList, Search, Truck, X } from "lucide-react"
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { ApiError, apiAbsoluteUrl, apiRequest } from "@/lib/api";
+import { confirmAction } from "@/lib/confirm-action";
 import type { OrderDetail, OrderSummary, Role } from "./types";
 import { EmptyState, Field, Tip, panelStyles as styles } from "./guided-panel";
 
@@ -23,11 +24,20 @@ const paymentLabels: Record<string, string> = {
   CANCELLED: "Pago cancelado",
   REFUNDED: "Reembolsado",
 };
-function paymentLabel(status: string, hasReceipt: boolean) {
-  if (status === "PENDING") {
-    return hasReceipt ? "Pago en revisión" : "Pago pendiente";
+const paymentMethods: Record<string, string> = {
+  BANK_TRANSFER: "Transferencia",
+  CARD_EXTERNAL: "Tarjeta",
+  CASH: "Efectivo al retirar",
+  MERCADO_PAGO: "Mercado Pago",
+  MERCADO_PAGO_EXTERNAL: "Mercado Pago",
+  OTHER: "Otro",
+};
+function paymentLabel(order: OrderSummary) {
+  if (order.paymentStatus === "PENDING") {
+    if (order.paymentMethod === "CASH") return order.status === "CANCELLED" ? "Pago cancelado" : "Efectivo al retirar";
+    return order.paymentReceipt ? "Pago en revisión" : "Pago pendiente";
   }
-  return paymentLabels[status] ?? status;
+  return paymentLabels[order.paymentStatus] ?? order.paymentStatus;
 }
 function notificationStatusLabel(status: string) {
   return ({
@@ -114,15 +124,28 @@ export function OrdersView({ role }: { role: Role }) {
     if (!selected) return;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const response = await apiRequest<{ order: OrderDetail }>(`/admin/orders/${selected.id}`, { method: "PATCH", body: JSON.stringify(body) });
       setSelected({ ...response.order, notificationLogs: response.order.notificationLogs ?? selected.notificationLogs });
+      if (body.status === "READY_FOR_PICKUP") setNotice("Pedido marcado como listo para retirar.");
+      if (body.status === "PICKED_UP" && body.paymentStatus === "APPROVED") setNotice("Cobro en efectivo y retiro registrados.");
       await load();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "No se pudo actualizar el pedido");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function confirmCashPickup() {
+    if (!selected || busy) return;
+    const confirmed = await confirmAction({
+      title: "¿Registrar el cobro y el retiro?",
+      description: `Confirmá que recibiste ${money(selected.totalInCents, selected.currency)} en efectivo y entregaste el pedido.`,
+      confirmLabel: "Confirmar cobro y retiro",
+    });
+    if (confirmed) await update({ status: "PICKED_UP", paymentStatus: "APPROVED" });
   }
 
   async function dispatch(event: FormEvent<HTMLFormElement>) {
@@ -178,11 +201,15 @@ export function OrdersView({ role }: { role: Role }) {
       const matchesTerm = !term || [`#${order.number}`, String(order.number), order.customerName, order.customerEmail].some((value) => value.toLocaleLowerCase("es").includes(term));
       const matchesStatus = statusFilter === "ALL" || order.status === statusFilter;
       const paymentGroup = order.paymentStatus === "PENDING" && order.paymentReceipt ? "REVIEW" : order.paymentStatus;
-      return matchesTerm && matchesStatus && (paymentFilter === "ALL" || paymentGroup === paymentFilter);
+      const matchesPayment = paymentFilter === "CASH" ? order.paymentMethod === "CASH" : paymentFilter === "ALL" || paymentGroup === paymentFilter;
+      return matchesTerm && matchesStatus && matchesPayment;
     });
   }, [orders, search, statusFilter, paymentFilter]);
-  const awaitingReview = orders.filter((order) => order.paymentStatus === "PENDING" && order.paymentReceipt).length;
+  const awaitingReview = orders.filter((order) => order.paymentStatus === "PENDING" &&
+    (order.paymentReceipt || (order.status === "PENDING" && order.paymentMethod === "CASH"))).length;
   const preparing = orders.filter((order) => ["CONFIRMED", "PREPARING"].includes(order.status)).length;
+  const cashDue = selected?.fulfillmentType === "PICKUP" && selected.paymentMethod === "CASH" && selected.paymentStatus === "PENDING";
+  const cashExpired = cashDue && Boolean(selected?.stockExpiresAt && new Date(selected.stockExpiresAt) <= new Date());
 
   return (
     <div className={`${styles.surface} mx-auto max-w-7xl`}>
@@ -192,13 +219,12 @@ export function OrdersView({ role }: { role: Role }) {
         <p className="mt-2 text-sm text-[#807384]">Revisá cada compra y avanzala siguiendo las acciones sugeridas.</p>
       </div>
       {error && !selected && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
-      <div className="mb-5 grid gap-3 sm:grid-cols-3"><OrderSummaryCard icon={ClipboardList} label="Pedidos totales" value={orders.length} help="Todas las compras creadas." /><OrderSummaryCard icon={CircleDollarSign} label="Pagos para revisar" value={awaitingReview} help="Tienen comprobante adjunto." attention={awaitingReview > 0} /><OrderSummaryCard icon={Truck} label="En preparación" value={preparing} help="Confirmados o preparando." /></div>
-      <Tip title="Flujo recomendado">1. Revisá el pago. 2. Confirmá y prepará el pedido. 3. Cargá los datos de envío. 4. Marcá la entrega. El cliente recibe las actualizaciones correspondientes.</Tip>
+      <div className="mb-5 grid gap-3 sm:grid-cols-3"><OrderSummaryCard icon={ClipboardList} label="Pedidos totales" value={orders.length} help="Todas las compras creadas." /><OrderSummaryCard icon={CircleDollarSign} label="Requieren atención" value={awaitingReview} help="Transferencias para revisar y pedidos en efectivo para confirmar." attention={awaitingReview > 0} /><OrderSummaryCard icon={Truck} label="En preparación" value={preparing} help="Confirmados o preparando." /></div>
       <section className="my-5 rounded-2xl border border-[#e6dfe8] bg-white p-4">
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_13rem_13rem]">
           <label className="relative"><span className="sr-only">Buscar pedido</span><Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[#918495]" /><input className="control pl-10!" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Número, cliente o email" /></label>
           <select aria-label="Filtrar por estado del pedido" className="control" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="ALL">Todos los estados</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-          <select aria-label="Filtrar por estado del pago" className="control" value={paymentFilter} onChange={(event) => setPaymentFilter(event.target.value)}><option value="ALL">Todos los pagos</option><option value="PENDING">Pago pendiente</option><option value="REVIEW">Pago en revisión</option><option value="APPROVED">Pago aprobado</option><option value="REJECTED">Pago rechazado</option><option value="REFUNDED">Reembolsado</option></select>
+          <select aria-label="Filtrar por pago" className="control" value={paymentFilter} onChange={(event) => setPaymentFilter(event.target.value)}><option value="ALL">Todos los pagos</option><option value="CASH">Efectivo al retirar</option><option value="PENDING">Pago pendiente</option><option value="REVIEW">Pago en revisión</option><option value="APPROVED">Pago aprobado</option><option value="REJECTED">Pago rechazado</option><option value="REFUNDED">Reembolsado</option></select>
         </div><p className="mt-3 text-xs text-[#918495]">Mostrando {filteredOrders.length} de {orders.length} pedidos.</p>
       </section>
       {loading ? <div className="h-56 animate-pulse rounded-2xl bg-[#eee9ef]" /> : orders.length === 0 ? <Empty /> : filteredOrders.length === 0 ? <EmptyState title="No encontramos pedidos con esos filtros">Probá otro número, nombre o estado.</EmptyState> : <OrderTable orders={filteredOrders} onOpen={(id) => void open(id)} />}
@@ -217,13 +243,14 @@ export function OrdersView({ role }: { role: Role }) {
             </header>
             <div className="mt-6 flex flex-wrap gap-2">
               <Badge label={statusLabels[selected.status] ?? selected.status} />
-              <Badge label={paymentLabel(selected.paymentStatus, Boolean(selected.paymentReceipt))} />
+              <Badge label={paymentLabel(selected)} />
             </div>
             <Section title={selected.fulfillmentType === "PICKUP" ? "Cliente y retiro" : "Cliente y entrega"}>
               <dl className="grid gap-4 text-sm sm:grid-cols-2">
                 <Detail label="Cliente" value={selected.customerName} />
                 <Detail label="Email" value={selected.customerEmail} />
                 <Detail label="Teléfono" value={selected.customerPhone ?? "—"} />
+                <Detail label="Medio de pago" value={paymentMethods[selected.paymentMethod] ?? selected.paymentMethod} />
                 {selected.fulfillmentType === "DELIVERY" ? <><Detail label="Dirección" value={selected.shippingAddress ?? "—"} /><Detail label="Código postal" value={selected.shippingPostalCode ?? "—"} /><Detail label="Zona" value={selected.shippingZoneName ?? "—"} /><Detail label="Método" value={selected.shippingMethod ?? "—"} /><Detail label="Plazo prometido" value={formatDeliveryRange(selected.shippingEstimatedDaysMin, selected.shippingEstimatedDaysMax)} /><Detail label="Costo cobrado" value={selected.shippingInCents > 0 ? money(selected.shippingInCents, selected.currency) : "Gratis"} /></> : <>
                   <Detail label="Punto de retiro" value={selected.pickupLocationName ?? "—"} />
                   <Detail label="Dirección del local" value={selected.pickupAddress ?? "—"} />
@@ -313,14 +340,21 @@ export function OrdersView({ role }: { role: Role }) {
             {canManage && (
               <section className="mt-8 space-y-3 border-t border-stone-200 pt-6">
                 <h3 className="font-semibold">Siguiente paso</h3>
-                <p className="text-xs leading-5 text-[#807384]">InfinityShop muestra solo las acciones que corresponden al estado actual.</p>
+                {cashDue && selected.status === "PENDING" && (
+                  <>
+                    <Tip title={cashExpired ? "Reserva vencida" : "Cobro al retirar"}>{cashExpired ? "Cancelá el pedido para liberar el stock." : "Al confirmar el pedido, las unidades quedan apartadas hasta el retiro o la cancelación."}</Tip>
+                    <Action disabled={busy || cashExpired} label="Confirmar pedido en efectivo" onClick={() => void update({ status: "CONFIRMED" })} primary />
+                  </>
+                )}
                 {selected.paymentMethod === "BANK_TRANSFER" && selected.paymentStatus === "PENDING" && (
                   <><Tip title={selected.paymentReceipt ? "Comprobante recibido" : "Esperando comprobante"}>{selected.paymentReceipt ? "Abrilo y compará importe, titular y referencia antes de aprobar. Al aprobar, el stock queda confirmado." : "Todavía no podés aprobar la transferencia. El cliente debe adjuntar primero su comprobante."}</Tip><div className="grid gap-2 sm:grid-cols-2">
                     <Action disabled={busy || !selected.paymentReceipt} label="Aprobar transferencia" onClick={() => void update({ paymentStatus: "APPROVED" })} primary />
                     <Action disabled={busy} label="Rechazar comprobante" onClick={() => void update({ paymentStatus: "REJECTED" })} />
                   </div></>
                 )}
-                {nextStatus[selected.status] && (
+                {cashDue && selected.status === "READY_FOR_PICKUP" ? (
+                  <Action disabled={busy} label="Confirmar cobro y retiro" onClick={() => void confirmCashPickup()} primary />
+                ) : nextStatus[selected.status] && (
                   <Action
                     disabled={busy}
                     label={nextStatus[selected.status]!.label}
@@ -333,8 +367,8 @@ export function OrdersView({ role }: { role: Role }) {
                   />
                 )}
                 {selected.status === "PREPARING" && selected.fulfillmentType === "DELIVERY" && <DispatchForm busy={busy} onSubmit={dispatch} order={selected} />}
-                {selected.status === "PREPARING" && selected.fulfillmentType === "PICKUP" && <Action disabled={busy || selected.paymentStatus !== "APPROVED"} label="Marcar listo para retirar y avisar" onClick={() => void update({ status: "READY_FOR_PICKUP" })} primary />}
-                {["PENDING", "CONFIRMED", "PREPARING"].includes(selected.status) && <Action danger disabled={busy} label="Cancelar pedido y reponer stock" onClick={() => void update({ status: "CANCELLED" })} />}
+                {selected.status === "PREPARING" && selected.fulfillmentType === "PICKUP" && <Action disabled={busy || (selected.paymentStatus !== "APPROVED" && (!cashDue || cashExpired))} label="Marcar listo para retirar y avisar" onClick={() => void update({ status: "READY_FOR_PICKUP" })} primary />}
+                {(["PENDING", "CONFIRMED", "PREPARING"].includes(selected.status) || (cashDue && selected.status === "READY_FOR_PICKUP")) && <Action danger disabled={busy} label="Cancelar pedido y reponer stock" onClick={() => void update({ status: "CANCELLED" })} />}
               </section>
             )}
           </aside>
@@ -373,7 +407,7 @@ function OrderTable({ orders, onOpen }: { orders: OrderSummary[]; onOpen: (id: s
                   <Badge label={statusLabels[order.status] ?? order.status} />
                 </td>
                 <td className="px-5 py-4">
-                  <Badge label={paymentLabel(order.paymentStatus, Boolean(order.paymentReceipt))} />
+                  <Badge label={paymentLabel(order)} />
                   {order.paymentReceipt && <p className="mt-1 text-xs text-emerald-700">Comprobante adjunto</p>}
                 </td>
                 <td className="px-5 py-4 text-right font-semibold">{money(order.totalInCents, order.currency)}</td>

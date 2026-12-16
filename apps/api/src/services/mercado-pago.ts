@@ -15,7 +15,7 @@ import {
   hashOpaqueToken,
 } from "./secret-vault.js";
 import { releaseReservedOrder } from "./orders.js";
-import { dispatchTenantNotification } from "./notifications.js";
+import { dispatchTenantNotification, notifyMerchantOfOrder } from "./notifications.js";
 import { assertPaymentRecipient } from "./payment-validation.js";
 
 const authorizationEndpoint = "https://auth.mercadopago.com/authorization";
@@ -429,6 +429,9 @@ export async function processMercadoPagoWebhook(
             note: "Mercado Pago aprobó el pago después de cancelarse la reserva. Requiere revisión y posible devolución.",
           },
         });
+        if (current.paymentStatus !== "APPROVED") {
+          await notifyMerchantOfOrder({ ...current, paymentMethod: "MERCADO_PAGO", lateApproval: true }, transaction);
+        }
         return "LATE_APPROVAL" as const;
       }
       const paymentBecameApproved = current.paymentStatus !== "APPROVED";
@@ -451,6 +454,9 @@ export async function processMercadoPagoWebhook(
             note: "Pago aprobado por Mercado Pago",
           },
         });
+      if (paymentBecameApproved) {
+        await notifyMerchantOfOrder({ ...current, paymentMethod: "MERCADO_PAGO" }, transaction);
+      }
       return paymentBecameApproved ? "APPROVED" as const : "UNCHANGED" as const;
     }
 

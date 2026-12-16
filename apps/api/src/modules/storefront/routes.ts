@@ -29,7 +29,7 @@ import {
   uploadReceiptFile,
 } from "../../services/storage.js";
 import { hashOpaqueToken } from "../../services/secret-vault.js";
-import { dispatchTenantNotification } from "../../services/notifications.js";
+import { dispatchTenantNotification, notifyMerchantOfOrder } from "../../services/notifications.js";
 import {
   createAccountToken,
   hashAccountToken,
@@ -1235,6 +1235,16 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
             note: "Pedido creado y stock reservado",
           },
         });
+        await dispatchTenantNotification({
+          tenantId: tenant.id,
+          event: "ORDER_CREATED",
+          recipient: input.customer.email,
+          actionUrl: `/tienda/${slug}/pedido/${order.id}?token=${encodeURIComponent(publicToken)}`,
+          orderId: order.id,
+        }, transaction);
+        if (input.paymentMethod !== "MERCADO_PAGO") {
+          await notifyMerchantOfOrder({ ...order, tenantId: tenant.id, paymentMethod: input.paymentMethod }, transaction);
+        }
 
         return {
           tenantId: tenant.id,
@@ -1273,13 +1283,6 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
   }
 
   if (!result) throw new HttpError(500, "No se pudo crear el pedido");
-  await dispatchTenantNotification({
-    tenantId: result.tenantId,
-    event: "ORDER_CREATED",
-    recipient: input.customer.email,
-    actionUrl: `/tienda/${slug}/pedido/${result.order.id}?token=${encodeURIComponent(publicToken)}`,
-    orderId: result.order.id,
-  });
   const mercadoPago =
     result.payment.method === "MERCADO_PAGO"
       ? await createCheckoutPreference(result.order.id, result.tenantId)

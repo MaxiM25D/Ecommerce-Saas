@@ -1,4 +1,4 @@
-import type { NotificationEvent } from "@infinityshop/database";
+import type { NotificationEvent, PaymentMethod } from "@infinityshop/database";
 
 import { environment } from "../config.js";
 import { database } from "../database.js";
@@ -6,34 +6,94 @@ import { sendStoreNotification } from "./mail.js";
 
 const defaults: Record<NotificationEvent, { subject: (store: string) => string; message: string }> = {
   ORDER_CREATED: { subject: (store) => `Recibimos tu pedido en ${store}`, message: "Tu pedido fue creado correctamente. Te avisaremos cuando cambie su estado." },
+  MERCHANT_ORDER_CREATED: { subject: (store) => `Nuevo pedido en ${store}`, message: "Entró una compra en tu tienda." },
   ORDER_PAID: { subject: (store) => `Pago confirmado en ${store}`, message: "Confirmamos el pago de tu pedido. Ya estamos trabajando para prepararlo." },
   ORDER_SHIPPED: { subject: (store) => `Tu pedido de ${store} fue enviado`, message: "Tu compra ya está en camino." },
   ORDER_READY_FOR_PICKUP: { subject: (store) => `Tu pedido de ${store} está listo para retirar`, message: "Tu compra ya está preparada. Revisá el punto de retiro, los horarios y las indicaciones antes de acercarte." },
   CART_ABANDONED: { subject: (store) => `Tu carrito te espera en ${store}`, message: "Guardamos los productos que elegiste para que puedas completar tu compra." },
 };
 
-export async function dispatchTenantNotification(input: { tenantId: string; event: NotificationEvent; recipient: string; actionUrl: string; orderId?: string }): Promise<{ id: string } | null> {
-  const tenant = await database.tenant.findUnique({
+type NotificationDatabase = Pick<typeof database, "tenant" | "notificationLog">;
+
+export function formatNotificationTotal(totalInCents: number, currency: string): string {
+  const amount = totalInCents / 100;
+  return /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat("es-AR", { style: "currency", currency }).format(amount)
+    : `${amount.toLocaleString("es-AR")} ${currency}`;
+}
+
+export async function dispatchTenantNotification(input: {
+  tenantId: string;
+  event: NotificationEvent;
+  recipient: string;
+  actionUrl: string;
+  orderId?: string;
+  defaultMessage?: string;
+  details?: string[];
+}, client: NotificationDatabase = database): Promise<{ id: string } | null> {
+  const tenant = await client.tenant.findUnique({
     where: { id: input.tenantId },
     include: { notificationRules: { where: { event: input.event } } },
   });
   if (!tenant) return null;
   const rule = tenant.notificationRules[0];
   if (rule && !rule.active) return null;
-  return database.notificationLog.create({
+  return client.notificationLog.create({
     data: {
       tenantId: input.tenantId,
       orderId: input.orderId,
       event: input.event,
       recipient: input.recipient,
       subject: rule?.subject ?? defaults[input.event].subject(tenant.name),
-      message: rule?.message ?? defaults[input.event].message,
+      message: [rule?.message ?? input.defaultMessage ?? defaults[input.event].message, ...(input.details ?? [])].join("\n"),
       actionUrl: input.actionUrl,
       status: "PENDING",
       nextAttemptAt: new Date(),
     },
     select: { id: true },
   });
+}
+
+export async function notifyMerchantOfOrder(input: {
+  tenantId: string;
+  id: string;
+  number: number;
+  totalInCents: number;
+  currency: string;
+  paymentMethod: Extract<PaymentMethod, "BANK_TRANSFER" | "CASH" | "MERCADO_PAGO">;
+  lateApproval?: boolean;
+}, client: NotificationDatabase) {
+  const event = "MERCHANT_ORDER_CREATED";
+  const prior = await client.notificationLog.findFirst({
+    where: { tenantId: input.tenantId, orderId: input.id, event },
+    select: { id: true },
+  });
+  if (prior) return;
+
+  const tenant = await client.tenant.findUnique({
+    where: { id: input.tenantId },
+    select: {
+      memberships: { where: { role: "OWNER", user: { emailVerifiedAt: { not: null } } }, select: { user: { select: { email: true } } } },
+    },
+  });
+  const total = formatNotificationTotal(input.totalInCents, input.currency);
+  const nextStep = input.lateApproval
+    ? "Mercado Pago acreditó el pago después de que venció la reserva. Revisá el pedido y si corresponde una devolución."
+    : {
+        BANK_TRANSFER: "Transferencia pendiente de aprobación. Revisá el comprobante y la acreditación antes de aprobar el pago.",
+        CASH: "Efectivo al retirar. Confirmá el pedido para prepararlo y registrá el cobro cuando lo entregues.",
+        MERCADO_PAGO: "Mercado Pago confirmó el pago. Ya podés empezar a preparar el pedido.",
+      }[input.paymentMethod];
+  for (const { user } of tenant?.memberships ?? []) {
+    await dispatchTenantNotification({
+      tenantId: input.tenantId,
+      orderId: input.id,
+      event,
+      recipient: user.email,
+      actionUrl: "/admin?tab=orders",
+      details: [`Pedido #${input.number} · Total ${total}`, nextStep],
+    }, client);
+  }
 }
 
 export async function processPendingNotifications(batchSize = 20): Promise<{ sent: number; failed: number }> {
@@ -72,6 +132,7 @@ export async function processPendingNotifications(batchSize = 20): Promise<{ sen
         subject: notification.subject,
         message: notification.message,
         actionUrl: notification.actionUrl,
+        actionLabel: notification.event === "MERCHANT_ORDER_CREATED" ? "Ver pedidos en el panel" : undefined,
       });
       await database.notificationLog.update({ where: { id: notification.id }, data: { status: "SENT", sentAt: new Date(), lockedAt: null, error: null, actionUrl: "" } });
       sent += 1;

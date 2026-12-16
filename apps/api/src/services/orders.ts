@@ -101,6 +101,12 @@ export async function releaseReservedOrder(
           order.paymentStatus === "PENDING" ? "CANCELLED" : order.paymentStatus,
       },
     });
+    if (order.paymentMethod === "CASH" && order.paymentStatus === "PENDING") {
+      await transaction.paymentAttempt.updateMany({
+        where: { tenantId, orderId, provider: "CASH", status: "PENDING" },
+        data: { status: "CANCELLED" },
+      });
+    }
     await transaction.orderStatusHistory.create({
       data: { tenantId, orderId, status: "CANCELLED", note },
     });

@@ -19,6 +19,7 @@ const sections = [
 
 const notificationCopy: Record<string, { title: string; help: string; subject: string; message: string }> = {
   ORDER_CREATED: { title: "Pedido recibido", help: "Se envía cuando se crea un pedido. No significa que el pago esté aprobado.", subject: "Recibimos tu pedido", message: "¡Gracias por elegirnos! Ya recibimos tu compra." },
+  MERCHANT_ORDER_CREATED: { title: "Nueva venta para el comercio", help: "Avisa a los propietarios con email verificado e indica el paso a seguir según el medio de pago.", subject: "Nuevo pedido en tu tienda", message: "Entró una compra en tu tienda." },
   ORDER_PAID: { title: "Pago aprobado", help: "Se envía al confirmar el pago de una compra.", subject: "Tu pago fue aprobado", message: "Ya confirmamos tu pago. Vamos a preparar tu pedido." },
   ORDER_SHIPPED: { title: "Pedido enviado", help: "Avisa al cliente cuando su pedido fue despachado.", subject: "Tu pedido está en camino", message: "Despachamos tu compra. Podés consultar el seguimiento de tu pedido." },
   ORDER_READY_FOR_PICKUP: { title: "Listo para retirar", help: "Avisa cuando un pedido ya puede buscarse en el local.", subject: "Tu pedido está listo para retirar", message: "Tu compra ya está preparada. Revisá la dirección, los horarios y las indicaciones antes de acercarte." },
@@ -679,6 +680,7 @@ export function GrowthView({ onNavigate, role }: { onNavigate: (tab: "plan" | "p
           <div className="mt-6 grid gap-5">
             {[
               "ORDER_CREATED",
+              "MERCHANT_ORDER_CREATED",
               "ORDER_PAID",
               "ORDER_SHIPPED",
               "ORDER_READY_FOR_PICKUP",
@@ -716,7 +718,7 @@ export function GrowthView({ onNavigate, role }: { onNavigate: (tab: "plan" | "p
                     label="Asunto del correo" help="Es el título que aparece en la bandeja de entrada."
                     placeholder={copy.subject}
                   />
-                  <Field label="Mensaje" help="Escribí el texto que querés que reciba tu cliente." example={`Ejemplo: ${copy.message}`}><textarea
+                  <Field label="Mensaje" help={eventName === "MERCHANT_ORDER_CREATED" ? "Se agrega el número de pedido, el total y la acción pendiente." : "Escribí el texto que querés que reciba tu cliente."} example={`Ejemplo: ${copy.message}`}><textarea
                     defaultValue={rule?.message}
                     name="message"
                     placeholder={copy.message}

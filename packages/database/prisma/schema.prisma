@@ -146,6 +146,7 @@ enum DiscountType {
 
 enum NotificationEvent {
   ORDER_CREATED
+  MERCHANT_ORDER_CREATED
   ORDER_PAID
   ORDER_SHIPPED
   ORDER_READY_FOR_PICKUP

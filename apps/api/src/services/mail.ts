@@ -212,14 +212,16 @@ export async function sendStoreNotification(input: {
   subject: string;
   message: string;
   actionUrl: string;
+  actionLabel?: string;
 }): Promise<void> {
   const fromName = input.fromName?.trim() || input.storeName;
   const actionUrl = new URL(input.actionUrl, environment.WEB_URL).toString();
+  const actionLabel = input.actionLabel ?? "Volver a la tienda";
   await deliverEmail({
     fromName,
     to: input.to,
     subject: input.subject,
-    text: `${input.message}\n\nVolver a la tienda: ${actionUrl}`,
-    html: `<div style="background:#f5f1ed;padding:28px;font-family:Arial,sans-serif;color:#262321"><div style="max-width:620px;margin:auto;background:#fff;border:1px solid #e1dad3;padding:32px"><p style="font-size:24px;font-weight:bold">${escapeHtml(input.storeName)}</p><p style="line-height:1.6">${escapeHtml(input.message)}</p><p style="margin:28px 0"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:13px 20px;background:#1e1e1e;color:#fff;text-decoration:none;border-radius:8px">Volver a la tienda</a></p></div></div>`,
+    text: `${input.message}\n\n${actionLabel}: ${actionUrl}`,
+    html: `<div style="background:#f5f1ed;padding:28px;font-family:Arial,sans-serif;color:#262321"><div style="max-width:620px;margin:auto;background:#fff;border:1px solid #e1dad3;padding:32px"><p style="font-size:24px;font-weight:bold">${escapeHtml(input.storeName)}</p><p style="line-height:1.6">${escapeHtml(input.message).replace(/\r?\n/g, "<br>")}</p><p style="margin:28px 0"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:13px 20px;background:#1e1e1e;color:#fff;text-decoration:none;border-radius:8px">${escapeHtml(actionLabel)}</a></p></div></div>`,
   });
 }

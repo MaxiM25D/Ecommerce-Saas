@@ -7,7 +7,7 @@ import { environment } from "../../config.js";
 import { database } from "../../database.js";
 import { HttpError } from "../../errors.js";
 import { getBillingOverview } from "../../services/saas-billing.js";
-import { dispatchTenantNotification } from "../../services/notifications.js";
+import { dispatchTenantNotification, formatNotificationTotal } from "../../services/notifications.js";
 import { hashOpaqueToken } from "../../services/secret-vault.js";
 import {
   getAuthContext,
@@ -738,27 +738,32 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
   const input = updateOrderSchema.parse(request.body);
-  let paymentBecameApproved = false;
-  let pickupBecameReady = false;
 
   const order = await database.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT id FROM "Order" WHERE id = ${id} AND "tenantId" = ${tenant.id} FOR UPDATE`;
     const current = await transaction.order.findFirst({
       where: { id, tenantId: tenant.id },
       include: {
-        items: { select: { productId: true, quantity: true } },
+        items: { select: { productId: true, variantId: true, quantity: true } },
         paymentReceipt: true,
       },
     });
     if (!current) throw new HttpError(404, "Pedido no encontrado");
-    paymentBecameApproved =
+    const paymentBecameApproved =
       input.paymentStatus === "APPROVED" &&
       current.paymentStatus !== "APPROVED";
+    const cashPickup = current.paymentMethod === "CASH" && current.fulfillmentType === "PICKUP";
+    const cashDue = cashPickup && current.paymentStatus === "PENDING";
+    const cashPickupCancelled = cashDue && input.status === "CANCELLED";
+    const cashPickupAccepted = cashDue && current.stockStatus === "RESERVED" &&
+      (input.status === "CONFIRMED" || input.status === "READY_FOR_PICKUP");
+    const paymentAfterUpdate = cashPickupCancelled ? "CANCELLED" : input.paymentStatus ?? current.paymentStatus;
 
     if (
       input.status &&
       input.status !== current.status &&
-      !orderTransitions[current.status]!.includes(input.status)
+      !orderTransitions[current.status]!.includes(input.status) &&
+      !(current.status === "READY_FOR_PICKUP" && cashPickupCancelled)
     ) {
       throw new HttpError(
         409,
@@ -788,8 +793,14 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
     ) {
       throw new HttpError(409, "El cliente todavía no adjuntó un comprobante");
     }
+    if (cashPickup && paymentBecameApproved && (current.status !== "READY_FOR_PICKUP" || input.status !== "PICKED_UP")) {
+      throw new HttpError(409, "Registrá el cobro en efectivo al confirmar el retiro");
+    }
+    if (cashPickupCancelled && input.paymentStatus && input.paymentStatus !== "CANCELLED") {
+      throw new HttpError(409, "Cancelá el pedido sin registrar un cobro");
+    }
     if (
-      input.paymentStatus === "APPROVED" &&
+      (input.paymentStatus === "APPROVED" || cashPickupAccepted) &&
       current.stockExpiresAt &&
       current.stockExpiresAt <= new Date()
     ) {
@@ -804,11 +815,17 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
     if (["READY_FOR_PICKUP", "PICKED_UP"].includes(input.status ?? "") && current.fulfillmentType !== "PICKUP") {
       throw new HttpError(409, "Ese estado solo corresponde a pedidos con retiro en local");
     }
-    if (input.status === "READY_FOR_PICKUP" && current.paymentStatus !== "APPROVED") {
+    if (input.status === "READY_FOR_PICKUP" && paymentAfterUpdate !== "APPROVED" &&
+      !(cashPickup && paymentAfterUpdate === "PENDING")) {
       throw new HttpError(409, "Confirmá el pago antes de avisar que el pedido está listo para retirar");
     }
-    if (input.status === "PICKED_UP" && current.status !== "READY_FOR_PICKUP") {
-      throw new HttpError(409, "Primero marcá el pedido como listo para retirar");
+    if (input.status === "PICKED_UP" && current.status !== "PICKED_UP") {
+      if (current.status !== "READY_FOR_PICKUP") {
+        throw new HttpError(409, "Primero marcá el pedido como listo para retirar");
+      }
+      if (paymentAfterUpdate !== "APPROVED") {
+        throw new HttpError(409, "Confirmá el cobro junto con el retiro");
+      }
     }
 
     const refundBeforeShipment =
@@ -820,7 +837,12 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
       current.stockStatus !== "RELEASED";
     if (releaseStock) {
       for (const item of current.items) {
-        if (item.productId) {
+        if (item.variantId) {
+          await transaction.productVariant.updateMany({
+            where: { id: item.variantId, tenantId: tenant.id },
+            data: { stock: { increment: item.quantity } },
+          });
+        } else if (item.productId) {
           await transaction.product.updateMany({
             where: { id: item.productId, tenantId: tenant.id },
             data: { stock: { increment: item.quantity } },
@@ -834,18 +856,19 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
       : input.paymentStatus === "APPROVED" && current.status === "PENDING"
         ? "CONFIRMED"
         : input.status;
-    pickupBecameReady = nextStatus === "READY_FOR_PICKUP" && current.status !== "READY_FOR_PICKUP";
+    const pickupBecameReady = nextStatus === "READY_FOR_PICKUP" && current.status !== "READY_FOR_PICKUP";
     const data = {
       ...input,
       ...(nextStatus ? { status: nextStatus } : {}),
-      ...(input.paymentStatus === "APPROVED"
+      ...(cashPickupCancelled ? { paymentStatus: "CANCELLED" as const } : {}),
+      ...(input.paymentStatus === "APPROVED" || cashPickupAccepted
         ? { stockStatus: "COMMITTED" as const, stockExpiresAt: null }
         : {}),
       ...(releaseStock
         ? { stockStatus: "RELEASED" as const, stockExpiresAt: null }
         : {}),
-      ...(nextStatus === "READY_FOR_PICKUP" ? { pickupReadyAt: new Date() } : {}),
-      ...(nextStatus === "PICKED_UP" ? { pickupCompletedAt: new Date() } : {}),
+      ...(pickupBecameReady ? { pickupReadyAt: new Date() } : {}),
+      ...(nextStatus === "PICKED_UP" && current.status !== "PICKED_UP" ? { pickupCompletedAt: new Date() } : {}),
     };
 
     const updated = await transaction.order.update({
@@ -875,6 +898,41 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
         data: { deliveredAt: new Date() },
       });
     }
+    if (cashPickup && updated.paymentStatus !== current.paymentStatus) {
+      await transaction.paymentAttempt.updateMany({
+        where: { tenantId: tenant.id, orderId: id, provider: "CASH" },
+        data: { status: updated.paymentStatus },
+      });
+    }
+    const storeUrl = `/tienda/${tenant.slug}`;
+    if (paymentBecameApproved) {
+      await dispatchTenantNotification({
+        tenantId: tenant.id,
+        event: "ORDER_PAID",
+        recipient: updated.customerEmail,
+        actionUrl: cashPickup ? storeUrl : `${storeUrl}/pedido/${updated.id}`,
+        orderId: id,
+        ...(cashPickup ? { defaultMessage: `Registramos el pago en efectivo y el retiro del pedido #${updated.number}.` } : {}),
+      }, transaction);
+    }
+    if (pickupBecameReady) {
+      const due = formatNotificationTotal(updated.totalInCents, updated.currency);
+      await dispatchTenantNotification({
+        tenantId: tenant.id,
+        event: "ORDER_READY_FOR_PICKUP",
+        recipient: updated.customerEmail,
+        actionUrl: storeUrl,
+        orderId: id,
+        details: [
+          `Pedido #${updated.number}`,
+          updated.pickupLocationName,
+          updated.pickupAddress,
+          updated.pickupOpeningHours,
+          updated.pickupInstructions,
+          ...(cashPickup && updated.paymentStatus === "PENDING" ? [`Importe a pagar en efectivo al retirar: ${due}`] : []),
+        ].filter((line): line is string => Boolean(line)),
+      }, transaction);
+    }
     if (nextStatus && nextStatus !== current.status) {
       await transaction.orderStatusHistory.create({
         data: {
@@ -882,6 +940,7 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
           orderId: id,
           status: nextStatus,
           changedByUserId: getAuthContext(request).user.id,
+          ...(cashPickup && nextStatus === "PICKED_UP" && paymentBecameApproved ? { note: "Pago en efectivo recibido al retirar" } : {}),
         },
       });
       return transaction.order.findUniqueOrThrow({
@@ -907,25 +966,6 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
     }
     return updated;
   });
-
-  if (paymentBecameApproved) {
-    await dispatchTenantNotification({
-      tenantId: tenant.id,
-      event: "ORDER_PAID",
-      recipient: order.customerEmail,
-      actionUrl: `/tienda/${tenant.slug}/pedido/${order.id}`,
-      orderId: order.id,
-    });
-  }
-  if (pickupBecameReady) {
-    await dispatchTenantNotification({
-      tenantId: tenant.id,
-      event: "ORDER_READY_FOR_PICKUP",
-      recipient: order.customerEmail,
-      actionUrl: `/tienda/${tenant.slug}/pedido/${order.id}`,
-      orderId: order.id,
-    });
-  }
 
   response.json({ order });
 });

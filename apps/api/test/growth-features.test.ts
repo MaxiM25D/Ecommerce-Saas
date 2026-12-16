@@ -399,3 +399,25 @@ test("dominios verificados resuelven el tenant y analytics quedan aislados", asy
   assert.equal(otherOverview.status, 200);
   assert.equal(otherOverview.body.analytics.events.ADD_TO_CART, undefined);
 });
+
+test("cancelar un retiro en efectivo listo y sin cobrar repone la variante una sola vez", async () => {
+  await database.storeSettings.update({ where: { tenantId }, data: { cashOnPickupEnabled: true } });
+  const inventoryBefore = await database.productVariant.findUniqueOrThrow({ where: { id: variantId } });
+  const productBefore = await database.product.findUniqueOrThrow({ where: { id: productId } });
+  const checkout = await request(app).post(`/api/storefront/${slug}/orders`).send({
+    customer: { email: "retiro-efectivo@growth.test", firstName: "Retiro", lastName: "Efectivo", phone: "1122334455" },
+    items: [{ productId, variantId, quantity: 1 }],
+    paymentMethod: "CASH",
+    fulfillmentType: "PICKUP",
+    pickupLocationId,
+  }).expect(201);
+  const orderId = checkout.body.order.id;
+  const path = `/api/admin/orders/${orderId}`;
+  for (const status of ["CONFIRMED", "PREPARING", "READY_FOR_PICKUP", "CANCELLED", "CANCELLED"]) {
+    await agent.patch(path).send({ status }).expect(200);
+  }
+  assert.equal((await database.order.findUniqueOrThrow({ where: { id: orderId } })).paymentStatus, "CANCELLED");
+  assert.equal((await database.paymentAttempt.findFirstOrThrow({ where: { orderId, provider: "CASH" } })).status, "CANCELLED");
+  assert.equal((await database.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stock, inventoryBefore.stock);
+  assert.equal((await database.product.findUniqueOrThrow({ where: { id: productId } })).stock, productBefore.stock);
+});

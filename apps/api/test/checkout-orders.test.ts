@@ -130,6 +130,10 @@ test("checkout copia precios y productos y descuenta stock", async () => {
   const notification = await database.notificationLog.findFirstOrThrow({ where: { tenantId: order.tenantId, event: "ORDER_CREATED", recipient: "comprador@checkout.test" } });
   assert.equal(notification.status, "PENDING");
   assert.equal(notification.attempts, 0);
+  const sellerNotices = await database.notificationLog.findMany({ where: { orderId, event: "MERCHANT_ORDER_CREATED" } });
+  assert.deepEqual(sellerNotices.map((notice) => notice.recipient), [email]);
+  assert.match(sellerNotices[0]!.message, /Transferencia pendiente de aprobación/);
+  assert.equal(sellerNotices[0]!.actionUrl, "/admin?tab=orders");
   await processPendingNotifications();
   const deliveredNotification = await database.notificationLog.findUniqueOrThrow({ where: { id: notification.id } });
   assert.equal(deliveredNotification.status, "SENT");
@@ -296,7 +300,7 @@ test("el checkout aplica la zona postal más específica y usa la zona general c
   );
 });
 
-test("efectivo al retirar aplica el precio especial y no se ofrece para envío", async () => {
+test("efectivo al retirar aplica el precio especial y permite preparar y entregar con cobro al final", async () => {
   const tenant = await database.tenant.findUniqueOrThrow({ where: { slug } });
   const category = await database.category.findFirstOrThrow({ where: { tenantId: tenant.id } });
   const product = await database.product.create({
@@ -349,6 +353,41 @@ test("efectivo al retirar aplica el precio especial y no se ofrece para envío",
   assert.equal(order.paymentDiscountInCents, 18_000);
   assert.equal(order.items[0]?.listUnitPriceInCents, 100_000);
   assert.equal(order.items[0]?.unitPriceInCents, 82_000);
+  const seller = await database.notificationLog.findFirstOrThrow({ where: { orderId: order.id, event: "MERCHANT_ORDER_CREATED", recipient: email } });
+  assert.match(seller.message, /Efectivo al retirar/);
+
+  const adminOrder = `/api/admin/orders/${order.id}`;
+  await otherAgent.patch(adminOrder).send({ status: "CONFIRMED" }).expect(404);
+  await ownerAgent.patch(adminOrder).send({ paymentStatus: "APPROVED" }).expect(409);
+  const confirmed = await ownerAgent.patch(adminOrder).send({ status: "CONFIRMED" }).expect(200);
+  assert.equal(confirmed.body.order.paymentStatus, "PENDING");
+  assert.equal(confirmed.body.order.stockStatus, "COMMITTED");
+  assert.equal(confirmed.body.order.stockExpiresAt, null);
+  await ownerAgent.patch(adminOrder).send({ status: "PREPARING" }).expect(200);
+  const ready = await ownerAgent.patch(adminOrder).send({ status: "READY_FOR_PICKUP" }).expect(200);
+  assert.equal(ready.body.order.paymentStatus, "PENDING");
+  const readyRetry = await ownerAgent.patch(adminOrder).send({ status: "READY_FOR_PICKUP" }).expect(200);
+  assert.equal(readyRetry.body.order.pickupReadyAt, ready.body.order.pickupReadyAt);
+  const readyEmails = await database.notificationLog.findMany({ where: { orderId: order.id, event: "ORDER_READY_FOR_PICKUP" } });
+  assert.equal(readyEmails.length, 1);
+  assert.equal(readyEmails[0]!.recipient, customer.email);
+  assert.match(readyEmails[0]!.message, /Calle 1/);
+  assert.match(readyEmails[0]!.message, /Importe a pagar en efectivo/);
+
+  const trackingPath = `/api/storefront/${slug}/orders/${order.id}`;
+  const publicOrder = await request(app).get(trackingPath).set("x-order-token", checkout.body.orderToken).expect(200);
+  assert.equal(publicOrder.body.order.status, "READY_FOR_PICKUP");
+  assert.equal(publicOrder.body.order.paymentStatus, "PENDING");
+  await ownerAgent.patch(adminOrder).send({ status: "PICKED_UP" }).expect(409);
+  const collectAndDeliver = { status: "PICKED_UP", paymentStatus: "APPROVED" };
+  const collected = await ownerAgent.patch(adminOrder).send(collectAndDeliver).expect(200);
+  assert.equal(collected.body.order.status, "PICKED_UP");
+  assert.equal(collected.body.order.paymentStatus, "APPROVED");
+  const repeated = await ownerAgent.patch(adminOrder).send(collectAndDeliver).expect(200);
+  assert.equal(repeated.body.order.pickupCompletedAt, collected.body.order.pickupCompletedAt);
+  assert.equal((await database.paymentAttempt.findFirstOrThrow({ where: { orderId: order.id, provider: "CASH" } })).status, "APPROVED");
+  assert.equal(await database.notificationLog.count({ where: { orderId: order.id, event: "ORDER_PAID" } }), 1);
+  assert.equal((await database.product.findUniqueOrThrow({ where: { id: product.id } })).stock, 1);
 });
 
 test("el comprador puede retomar Mercado Pago o cancelar para elegir otro medio", async () => {
