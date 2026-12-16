@@ -8,7 +8,7 @@ import { EmptyState, Tip, panelStyles as styles } from "./guided-panel";
 import type { Role } from "./types";
 
 type Variant = { id: string; name: string; sku: string; priceInCents: number; bankTransferPriceInCents: number | null; cashPriceInCents: number | null; stock: number };
-type CategoryOption = { id: string; name: string };
+type CategoryOption = { id: string; name: string; parent: { name: string } | null };
 type Product = { id: string; name: string; sku: string; priceInCents: number; bankTransferPriceInCents: number | null; cashPriceInCents: number | null; stock: number; images: string[]; category: CategoryOption | null; variants: Variant[] };
 type CartLine = { key: string; productId: string; variantId: string | null; name: string; sku: string; priceInCents: number; bankTransferPriceInCents: number | null; cashPriceInCents: number | null; stock: number; quantity: number };
 type Pricing = { bankTransferDiscountPercentage: number; cashDiscountPercentage: number; paymentDiscountsCombinableWithCoupons: boolean };
@@ -124,7 +124,7 @@ function ProductPicker({ categories, filter, hasMore, loading, onAdd, onFilter, 
     <div className="mt-4 flex gap-2 overflow-x-auto pb-1" aria-label="Filtrar productos">
       <FilterChip active={filter === "SUGGESTED"} icon={<Sparkles size={13}/>} label="Sugeridos" onClick={() => onFilter("SUGGESTED")}/>
       <FilterChip active={filter === "ALL"} label="Todos" onClick={() => onFilter("ALL")}/>
-      {categories.map((category) => <FilterChip active={filter === category.id} key={category.id} label={category.name} onClick={() => onFilter(category.id)}/>) }
+      {categories.map((category) => <FilterChip active={filter === category.id} key={category.id} label={category.parent ? `${category.parent.name} › ${category.name}` : category.name} onClick={() => onFilter(category.id)}/>) }
     </div>
     <div className="mt-4 flex items-center justify-between gap-3 text-xs text-[#807384]"><p>{search ? `${total} resultado${total === 1 ? "" : "s"}` : filter === "SUGGESTED" ? "Más vendidos y ventas recientes" : `${total} producto${total === 1 ? "" : "s"}`}</p>{filter === "SUGGESTED" && !search && <span className="rounded-full bg-[#f5eff8] px-2.5 py-1 font-semibold text-[#6E3482]">Selección automática</span>}</div>
     {loading ? <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-3">{Array.from({ length: 6 }, (_, index) => <div className="h-40 animate-pulse rounded-xl bg-[#eee9ef]" key={index}/>)}</div> : cards.length ? <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-3">{cards.map(({ key, product, variant }) => <ProductButton key={key} product={product} variant={variant} onAdd={onAdd}/>)}</div> : <div className="mt-5"><EmptyState title="No encontramos productos">Probá con otra búsqueda o categoría.</EmptyState></div>}

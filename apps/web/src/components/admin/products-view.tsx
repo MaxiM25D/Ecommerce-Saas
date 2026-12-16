@@ -7,8 +7,10 @@ import Image from "next/image";
 import { FilePicker } from "@/components/file-picker";
 import { ApiError, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
+import { CategoryOptions, categoryLabel } from "./category-options";
 import type { Category, Product, Role } from "./types";
 import { EmptyState, Field as GuidedField, GuideLink, Tip, panelStyles as styles } from "./guided-panel";
+import { ProductCategoryField } from "./product-category-field";
 import { ProductSkuField } from "./product-sku-field";
 
 const money = new Intl.NumberFormat("es-AR", {
@@ -184,12 +186,13 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
     if (!product && draft) saveDraft({ ...draft, open: true });
   }
 
-  function formChanged(event: FormEvent<HTMLFormElement>) {
+  function formChanged(element: HTMLFormElement, categoryId?: string) {
     if (editing) {
       setEditingDirty(true);
       return;
     }
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(element);
+    if (categoryId !== undefined) form.set("categoryId", categoryId);
     const hasFiles = form.getAll("imageFiles").some((file) => file instanceof File && file.size > 0);
     const fields = Object.fromEntries(Array.from(form).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
     saveDraft({ fields, open: true, hadFiles: hasFiles || missingFiles });
@@ -336,7 +339,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold"><SlidersHorizontal size={16} className="text-[#6E3482]" /> Encontrá un producto</div>
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_15rem_13rem]">
           <label className="relative"><span className="sr-only">Buscar producto</span><Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[#918495]" /><input className="control pl-10!" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nombre, SKU o marca" /></label>
-          <label><span className="sr-only">Filtrar por categoría</span><select className="control" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setPage(1); }}><option value="ALL">Todas las categorías</option><option value="NONE">Sin categoría</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label><span className="sr-only">Filtrar por categoría</span><select className="control" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setPage(1); }}><option value="ALL">Todas las categorías</option><option value="NONE">Sin categoría</option><CategoryOptions categories={categories} /></select></label>
           <label><span className="sr-only">Filtrar por visibilidad</span><select className="control" value={visibilityFilter} onChange={(event) => { setVisibilityFilter(event.target.value); setPage(1); }}><option value="ALL">Visibles y ocultos</option><option value="ACTIVE">Solo visibles</option><option value="HIDDEN">Solo ocultos</option></select></label>
         </div>
         <p className="mt-3 text-xs text-[#918495]">Mostrando {products.length} de {pagination.total} resultados. Los filtros se procesan en el servidor.</p>
@@ -345,7 +348,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       {loading ? <div className="h-56 animate-pulse rounded-2xl bg-[#eee9ef]" /> : summary.total === 0 ? (
         <div className="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-24 text-center">
           <p className="text-lg font-semibold">Tu catálogo está vacío</p>
-          <p className="mt-2 text-sm text-stone-400">Primero <GuideLink onClick={onOpenCategories}>creá una categoría</GuideLink> y después agregá tu primer producto.</p>
+          <p className="mt-2 text-sm text-stone-500">Podés elegir o crear una categoría al cargar tu primer producto, o <GuideLink onClick={onOpenCategories}>gestionar las categorías</GuideLink>.</p>
         </div>
       ) : products.length === 0 ? <EmptyState title="No encontramos coincidencias">Probá otra búsqueda o limpiá los filtros de categoría y visibilidad.</EmptyState> : (
         <div>
@@ -376,7 +379,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-stone-500">{product.category?.name ?? "Sin categoría"}</td>
+                    <td className="px-5 py-4 text-stone-500">{product.category ? categoryLabel(product.category, categories) : "Sin categoría"}</td>
                     <td className="px-5 py-4 font-semibold">{money.format(product.priceInCents / 100)}</td>
                     <td className="px-5 py-4">
                       <span className={product.stock < 5 ? "font-semibold text-red-600" : "text-stone-600"}>{product.stock}</span>
@@ -438,6 +441,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
               imagePreviews={imagePreviews}
               missingFiles={missingFiles}
               onChange={formChanged}
+              onCategoryCreated={(category) => setCategories((current) => [...current, category].sort((a, b) => a.name.localeCompare(b.name, "es")))}
               onImagesChange={(files) => {
                 if (files.length) setMissingFiles(false);
                 setImageFileNames(files.map((file) => file.name));
@@ -475,7 +479,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
   );
 }
 
-function ProductForm({ categories, draftFields, editing, error, busy, imageFileNames, imagePreviews, missingFiles, onChange, onImagesChange, onSubmit }: {
+function ProductForm({ categories, draftFields, editing, error, busy, imageFileNames, imagePreviews, missingFiles, onCategoryCreated, onChange, onImagesChange, onSubmit }: {
   categories: Category[];
   draftFields?: ProductDraft["fields"];
   editing: Product | null;
@@ -484,15 +488,21 @@ function ProductForm({ categories, draftFields, editing, error, busy, imageFileN
   imageFileNames: string[];
   imagePreviews: string[];
   missingFiles: boolean;
-  onChange: (event: FormEvent<HTMLFormElement>) => void;
+  onCategoryCreated: (category: Category) => void;
+  onChange: (form: HTMLFormElement, categoryId?: string) => void;
   onImagesChange: (files: File[]) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const [initial] = useState(draftFields);
   const initialValue = (name: string, fallback?: string) => initial?.[name] ?? fallback;
   const [categoryId, setCategoryId] = useState(initialValue("categoryId", editing?.categoryId ?? "") ?? "");
+  const [categorySaving, setCategorySaving] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   return (
-    <form className="space-y-7" onChange={onChange} onSubmit={onSubmit}>
+    <form className="space-y-7" onChange={(event) => onChange(event.currentTarget)} onSubmit={(event) => {
+      if (categorySaving) event.preventDefault();
+      else onSubmit(event);
+    }} ref={formRef}>
       <fieldset className="min-w-0 space-y-7" disabled={busy}>
       <FormSection title="1. Información básica" help="Estos datos identifican el producto en el panel y en tu tienda.">
       <div className="grid gap-5 sm:grid-cols-2">
@@ -500,15 +510,11 @@ function ProductForm({ categories, draftFields, editing, error, busy, imageFileN
         <ProductSkuField categoryId={categoryId} defaultValue={initialValue("sku", editing?.sku)} productId={editing?.id} />
       </div>
       <ProductField defaultValue={initialValue("slug", editing?.slug)} label="Dirección del producto (opcional)" help="Es la parte final de la URL. Si la dejás vacía, se genera desde el nombre." example="Ejemplo: /producto/cinturon-toro" name="slug" placeholder="cinturon-toro" required={false} />
-      <GuidedField label="Categoría" help="Ayuda a tus clientes a navegar y filtrar el catálogo." example="Ejemplo: Cinturones"><select value={categoryId} name="categoryId" onChange={(event) => setCategoryId(event.target.value)}>
-          <option value="">Sin categoría</option>
-          {categoryId && !categories.some((category) => category.id === categoryId) && <option value={categoryId}>Categoría guardada</option>}
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select></GuidedField>
+      <ProductCategoryField categories={categories} onChange={setCategoryId} onSaving={setCategorySaving} value={categoryId} onCreated={(category) => {
+        onCategoryCreated(category);
+        setCategoryId(category.id);
+        if (formRef.current) onChange(formRef.current, category.id);
+      }} />
       <GuidedField label="Descripción" help="Explicá materiales, medidas, beneficios o cuidados. Ayuda al cliente a decidir." example="Ejemplo: Cuero vacuno, hebilla metálica y ancho de 3 cm."><textarea defaultValue={initialValue("description", editing?.description ?? "")} name="description" placeholder="Describí el producto con información útil" /></GuidedField>
       </FormSection>
 
@@ -577,7 +583,7 @@ function ProductForm({ categories, draftFields, editing, error, busy, imageFileN
       </FormSection>
       </fieldset>
       {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-      <button className={`${styles.button} w-full`} disabled={busy} type="submit">
+      <button className={`${styles.button} w-full`} disabled={busy || categorySaving} type="submit">
         {busy ? "Guardando…" : "Guardar producto"}
       </button>
     </form>

@@ -53,6 +53,7 @@ export function CatalogPage({ slug }: { slug: string }) {
 
 function Catalog({ store }: { store: PublicStore }) {
   const products = store.products ?? emptyProducts;
+  const mainCategories = (store.categories ?? []).filter((category) => !category.parentId);
   const primaryColor = store.settings?.primaryColor ?? "#9A6B43";
   const featuredProducts = products.filter((product) => product.featured).slice(0, 4);
   const recentProducts = products.filter((product) => !product.featured).slice(0, 8);
@@ -116,11 +117,11 @@ function Catalog({ store }: { store: PublicStore }) {
         </section>
       )}
 
-      {(store.categories ?? []).length > 0 && (
+      {mainCategories.length > 0 && (
         <section aria-labelledby="catalog-category-title" className="mx-auto max-w-7xl px-5 pt-12 sm:px-6 sm:pt-16 lg:px-8">
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl" id="catalog-category-title">Encontrá más rápido</h2>
           <ul className="mt-4 grid gap-2.5 min-[380px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {(store.categories ?? []).slice(0, 6).map((item) => (
+            {mainCategories.slice(0, 6).map((item) => (
               <li className="min-w-0" key={item.id}>
                 <Link
                   className="group flex h-full min-h-14 items-center justify-between gap-2 rounded-[var(--store-radius)] border border-[var(--store-secondary-border)] bg-white px-3 py-2.5 transition-colors hover:bg-[var(--store-secondary-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--store-secondary)] sm:px-4"

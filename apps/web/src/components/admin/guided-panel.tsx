@@ -5,12 +5,13 @@ import styles from "./guided-panel.module.css";
 
 export { styles as panelStyles };
 
-export function Field({ label, help, example, children }: { label: string; help: string; example?: string; children: ReactElement<{ id?: string; "aria-describedby"?: string }> }) {
+export function Field({ label, help, example, children }: { label: string; help?: string; example?: string; children: ReactElement<{ id?: string; "aria-describedby"?: string }> }) {
   const id = useId();
+  const describedBy = [help && `${id}-help`, example && `${id}-example`].filter(Boolean).join(" ");
   return <div className={styles.field}>
     <label htmlFor={id} className={styles.label}>{label}</label>
-    <span id={`${id}-help`} className={styles.help}>{help}</span>
-    <span className={styles.control}>{cloneElement(children, { id, "aria-describedby": `${id}-help${example ? ` ${id}-example` : ""}` })}</span>
+    {help && <span id={`${id}-help`} className={styles.help}>{help}</span>}
+    <span className={styles.control}>{cloneElement(children, { id, "aria-describedby": describedBy || undefined })}</span>
     {example && <span id={`${id}-example`} className={styles.example}>{example}</span>}
   </div>;
 }

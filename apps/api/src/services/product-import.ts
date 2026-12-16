@@ -266,7 +266,7 @@ async function analyze(tenantId: string, file: Express.Multer.File, mode: Produc
       { sku: { in: parsed.products.map((product) => product.data.sku) } },
       { slug: { in: parsed.products.map((product) => product.data.slug) } },
     ] }, select: { id: true, sku: true, slug: true } }),
-    database.category.findMany({ where: { tenantId }, select: { name: true } }),
+    database.category.findMany({ where: { tenantId, parentId: null }, select: { name: true } }),
   ]);
   if (!subscription) throw new HttpError(409, "La tienda no tiene un plan asignado");
   const bySku = new Map(existingProducts.map((product) => [product.sku, product]));
@@ -319,8 +319,9 @@ export async function importProducts(tenantId: string, file: Express.Multer.File
       if (mode === "CREATE_ONLY" && updates.length) throw new HttpError(409, "El catálogo cambió: uno de los SKU del archivo ya existe. Volvé a validar el archivo");
       if (currentCount + creates.length > subscription.plan.maxProducts) throw new HttpError(409, "El catálogo cambió y ya no quedan lugares suficientes. Volvé a validar el archivo");
 
-      const categories = await transaction.category.findMany({ where: { tenantId }, select: { id: true, name: true, slug: true } });
-      const categoryByName = new Map(categories.map((category) => [category.name.toLocaleLowerCase("es"), category]));
+      const categories = await transaction.category.findMany({ where: { tenantId }, select: { id: true, name: true, slug: true, parentId: true } });
+      const categoryByName = new Map(categories.filter((category) => !category.parentId)
+        .map(({ id, name, slug }) => [name.toLocaleLowerCase("es"), { id, name, slug }]));
       const usedCategorySlugs = new Set(categories.map((category) => category.slug));
       let categoriesCreated = 0;
       for (const name of analysis.categoriesToCreate) {

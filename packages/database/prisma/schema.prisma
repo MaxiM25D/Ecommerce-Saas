@@ -451,9 +451,12 @@ model Membership {
 model Category {
   id        String    @id @default(cuid())
   tenantId  String
+  parentId  String?
   name      String
   slug      String
   tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent    Category? @relation("CategoryHierarchy", fields: [tenantId, parentId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
+  children  Category[] @relation("CategoryHierarchy")
   products  Product[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -461,6 +464,7 @@ model Category {
   @@unique([tenantId, slug])
   @@unique([tenantId, id])
   @@index([tenantId])
+  @@index([tenantId, parentId])
 }
 
 model Product {

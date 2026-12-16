@@ -189,10 +189,14 @@ storefrontRouter.get("/:slug", async (request, response) => {
         orderBy: { name: "asc" },
       },
       categories: {
-        where: { products: { some: { active: true } } },
+        where: { OR: [
+          { products: { some: { active: true } } },
+          { children: { some: { products: { some: { active: true } } } } },
+        ] },
         orderBy: { name: "asc" },
         select: {
           id: true,
+          parentId: true,
           name: true,
           slug: true,
           _count: { select: { products: { where: { active: true } } } },
@@ -223,10 +227,18 @@ storefrontRouter.get("/:slug", async (request, response) => {
     },
   });
   const ownerVerified = store.memberships.some(({ user }) => Boolean(user.emailVerifiedAt));
-  const { mercadoPagoConnection, memberships: _memberships, ...publicStore } = store;
+  const { mercadoPagoConnection, memberships: _memberships, categories, ...publicStore } = store;
+  const childProducts = new Map<string, number>();
+  for (const { parentId, _count } of categories) {
+    if (parentId) childProducts.set(parentId, (childProducts.get(parentId) ?? 0) + _count.products);
+  }
   response.json({
     store: {
       ...publicStore,
+      categories: categories.map((category) => ({
+        ...category,
+        _count: { products: category._count.products + (childProducts.get(category.id) ?? 0) },
+      })),
       paymentMethods: {
         bankTransfer: ownerVerified && Boolean(store.settings?.bankTransferEnabled),
         mercadoPago: Boolean(
@@ -270,7 +282,7 @@ storefrontRouter.get("/:slug/products", async (request, response) => {
           ],
         }
       : {}),
-    ...(query.category ? { category: { slug: query.category } } : {}),
+    ...(query.category ? { category: { OR: [{ slug: query.category }, { parent: { slug: query.category } }] } } : {}),
     ...(query.brand
       ? { brand: { equals: query.brand, mode: "insensitive" as const } }
       : {}),

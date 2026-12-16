@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   Store,
-  Tags,
   Users,
   X,
   type LucideIcon,
@@ -89,7 +88,6 @@ const navigationGroups: Array<{ label: string; items: NavigationItem[] }> = [
       { id: "management", label: "Gestión", description: "Ventas del local y stock", icon: Calculator },
       { id: "orders", label: "Pedidos", description: "Ventas, pagos y entregas", icon: ShoppingBag },
       { id: "products", label: "Productos", description: "Catálogo, stock y variantes", icon: Boxes },
-      { id: "categories", label: "Categorías", description: "Organización del catálogo", icon: Tags },
       { id: "customers", label: "Clientes", description: "Compradores e historial", icon: PackageSearch },
     ],
   },
@@ -218,7 +216,8 @@ export function AdminPanel({
     ),
     account: <AccountView onOpenStore={() => openStoreSection("identity")} user={session.user} onUserUpdated={(user) => setSession({ ...session, user: { ...session.user, ...user } })} />,
   }[tab];
-  const activeNavigation = navigation.find(({ id }) => id === tab)!;
+  const activeTab = tab === "categories" ? "products" : tab;
+  const activeNavigation = navigation.find(({ id }) => id === activeTab)!;
 
   return (
     <div className="min-h-screen bg-[#f8f7f9] text-[#211b23] lg:grid lg:grid-cols-[17.5rem_1fr]">
@@ -268,7 +267,7 @@ export function AdminPanel({
               <div className="space-y-1">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = tab === item.id;
+                  const active = activeTab === item.id;
                   return (
                     <button
                       aria-current={active ? "page" : undefined}
@@ -389,6 +388,15 @@ export function AdminPanel({
           </div>
         )}
         <div className="p-4 sm:p-7 lg:p-10" key={session.tenant.slug}>
+          {activeTab === "products" && (
+            <nav aria-label="Secciones de productos" className="mx-auto mb-5 flex max-w-7xl gap-1 border-b border-[#e6dfe8]">
+              {(["products", "categories"] as const).map((section) => (
+                <button aria-current={tab === section ? "page" : undefined} className={`border-b-2 px-4 py-2.5 text-sm font-semibold ${tab === section ? "border-[#6E3482] text-[#6E3482]" : "border-transparent text-stone-600 hover:text-[#6E3482]"}`} key={section} onClick={() => selectTab(section)} type="button">
+                  {section === "products" ? "Productos" : "Categorías"}
+                </button>
+              ))}
+            </nav>
+          )}
           {content}
         </div>
       </main>

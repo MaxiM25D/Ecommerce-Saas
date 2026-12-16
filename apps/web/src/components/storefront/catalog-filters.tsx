@@ -2,17 +2,22 @@
 
 import { ChevronDown, Check, SlidersHorizontal, X } from "lucide-react";
 import { useState } from "react";
+import type { StorefrontCategory } from "./types";
 
 const pill = "inline-flex min-h-10 items-center justify-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2";
 
 export function CatalogFilters({ categories, category, fixedCategory, brand, brands, minPrice, maxPrice, search, color, onChange, onClear }: {
-  categories: { id: string; slug: string; name: string }[];
+  categories: StorefrontCategory[];
   category: string; fixedCategory: boolean; brand: string;
   brands: string[]; minPrice: string; maxPrice: string; search: string; color: string;
   onChange: (key: "category" | "brand" | "minPrice" | "maxPrice" | "search", value: string) => void;
   onClear: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const selectedCategory = categories.find((item) => item.slug === category);
+  const rootId = selectedCategory?.parentId ?? selectedCategory?.id;
+  const mainCategories = categories.filter((item) => !item.parentId);
+  const subcategories = rootId ? categories.filter((item) => item.parentId === rootId) : [];
   const active = [
     ...(!fixedCategory && category ? [{ key: "category" as const, label: categories.find((item) => item.slug === category)?.name ?? category }] : []),
     ...(brand ? [{ key: "brand" as const, label: `Marca: ${brand}` }] : []),
@@ -21,9 +26,16 @@ export function CatalogFilters({ categories, category, fixedCategory, brand, bra
     ...(search.trim() ? [{ key: "search" as const, label: `“${search.trim()}”` }] : []),
   ];
   return <section aria-label="Filtros del catálogo" className="mt-7 space-y-4">
-    {!fixedCategory && <div className="flex gap-2 overflow-x-auto pb-2" aria-label="Categorías">
-      {[{ id: "all", slug: "", name: "Todas" }, ...categories].map((item) => <button key={item.id} type="button" aria-pressed={category === item.slug} onClick={() => onChange("category", item.slug)} className={`${pill} shrink-0 ${category === item.slug ? "text-white hover:opacity-90" : "border-stone-200 bg-white text-stone-600"}`} style={category === item.slug ? { backgroundColor: color, borderColor: color } : undefined}>{item.name}</button>)}
-    </div>}
+    {!fixedCategory && <>
+      <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Categorías">
+        {[{ id: "all", slug: "", name: "Todas" }, ...mainCategories].map((item) => (
+          <CategoryButton key={item.id} selected={item.slug === category || item.id === rootId} name={item.name} color={color} onClick={() => onChange("category", item.slug)} />
+        ))}
+      </div>
+      {subcategories.length > 0 && <div className="flex flex-wrap gap-2" role="group" aria-label="Subcategorías">
+        {subcategories.map((item) => <CategoryButton key={item.id} selected={item.slug === category} name={item.name} color={color} onClick={() => onChange("category", item.slug)} />)}
+      </div>}
+    </>}
     <div className="rounded-2xl border border-stone-200 bg-white p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" aria-expanded={expanded} aria-controls="catalog-extra-filters" className={`${pill} border-stone-200 text-stone-700`} onClick={() => setExpanded(!expanded)}><SlidersHorizontal size={16} /> Filtros {active.length > 0 && <span className="rounded-full bg-stone-100 px-2 text-xs">{active.length}</span>}<ChevronDown size={14} className={`transition ${expanded ? "rotate-180" : ""}`} /></button>
@@ -39,6 +51,10 @@ export function CatalogFilters({ categories, category, fixedCategory, brand, bra
     </div>
     {active.length > 0 && <div className="flex flex-wrap items-center gap-2" aria-label="Filtros aplicados">{active.map((item) => <button key={item.key} type="button" aria-label={`Quitar filtro ${item.label}`} onClick={() => onChange(item.key, "")} className="inline-flex max-w-full items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700 transition hover:border-stone-400"><span className="truncate">{item.label}</span><X size={13} className="shrink-0" /></button>)}</div>}
   </section>;
+}
+
+function CategoryButton({ selected, name, color, onClick }: { selected: boolean; name: string; color: string; onClick: () => void }) {
+  return <button aria-pressed={selected} className={`${pill} shrink-0 ${selected ? "text-white hover:opacity-90" : "border-stone-200 bg-white text-stone-600"}`} onClick={onClick} style={selected ? { backgroundColor: color, borderColor: color } : undefined} type="button">{name}</button>;
 }
 
 function Options({ title, options, value, color, onChange }: { title: string; options: string[]; value: string; color: string; onChange: (value: string) => void }) {

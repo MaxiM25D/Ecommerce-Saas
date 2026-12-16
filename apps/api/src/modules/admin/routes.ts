@@ -152,18 +152,38 @@ adminRouter.get("/categories", async (request, response) => {
   const categories = await database.category.findMany({
     where: { tenantId: tenant.id },
     orderBy: { name: "asc" },
-    include: { _count: { select: { products: true } } },
+    include: { _count: { select: { products: true, children: true } } },
   });
   response.json({ categories });
 });
+
+type CatalogTransaction = Parameters<Parameters<typeof database.$transaction>[0]>[0];
+
+function mutateCategories<T>(tenantId: string, action: (transaction: CatalogTransaction) => Promise<T>) {
+  return database.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${tenantId} FOR UPDATE`;
+    return action(transaction);
+  });
+}
+
+async function validateParent(transaction: CatalogTransaction, tenantId: string, parentId: string, categoryId?: string) {
+  if (parentId === categoryId) throw new HttpError(400, "Elegí otra categoría principal");
+  const parent = await transaction.category.findUnique({
+    where: { tenantId_id: { tenantId, id: parentId } },
+    select: { parentId: true },
+  });
+  if (!parent) throw new HttpError(400, "La categoría principal no pertenece a la tienda activa");
+  if (parent.parentId) throw new HttpError(400, "Las subcategorías deben depender de una categoría principal");
+}
 
 adminRouter.post("/categories", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const input = createCategorySchema.parse(request.body);
 
   try {
-    const category = await database.category.create({
-      data: { ...input, tenantId: tenant.id },
+    const category = await mutateCategories(tenant.id, async (transaction) => {
+      if (input.parentId) await validateParent(transaction, tenant.id, input.parentId);
+      return transaction.category.create({ data: { ...input, tenantId: tenant.id } });
     });
     response.status(201).json({ category });
   } catch (error) {
@@ -178,15 +198,18 @@ adminRouter.patch("/categories/:id", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
   const input = updateCategorySchema.parse(request.body);
-  const existing = await database.category.findFirst({
-    where: { id, tenantId: tenant.id },
-  });
-  if (!existing) throw new HttpError(404, "Categoría no encontrada");
-
   try {
-    const category = await database.category.update({
-      where: { id },
-      data: input,
+    const category = await mutateCategories(tenant.id, async (transaction) => {
+      const existing = await transaction.category.findUnique({
+        where: { tenantId_id: { tenantId: tenant.id, id } },
+        include: { _count: { select: { children: true } } },
+      });
+      if (!existing) throw new HttpError(404, "Categoría no encontrada");
+      if (input.parentId) {
+        await validateParent(transaction, tenant.id, input.parentId, id);
+        if (existing._count.children) throw new HttpError(409, "Mové las subcategorías antes de cambiar la categoría principal");
+      }
+      return transaction.category.update({ where: { id }, data: input });
     });
     response.json({ category });
   } catch (error) {
@@ -200,16 +223,21 @@ adminRouter.patch("/categories/:id", canManage, async (request, response) => {
 adminRouter.delete("/categories/:id", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
-  const existing = await database.category.findFirst({
-    where: { id, tenantId: tenant.id },
-  });
-  if (!existing) throw new HttpError(404, "Categoría no encontrada");
-
   try {
-    await database.category.delete({ where: { id } });
+    await mutateCategories(tenant.id, async (transaction) => {
+      const existing = await transaction.category.findUnique({
+        where: { tenantId_id: { tenantId: tenant.id, id } },
+        include: { _count: { select: { children: true, products: true } } },
+      });
+      if (!existing) throw new HttpError(404, "Categoría no encontrada");
+      if (existing._count.children) throw new HttpError(409, "Mové o eliminá las subcategorías primero");
+      if (existing._count.products) throw new HttpError(409, "No podés eliminar una categoría que contiene productos");
+      await transaction.category.delete({ where: { id } });
+    });
     response.status(204).send();
   } catch (error) {
-    if ((error as { code?: string }).code === "P2003") {
+    const { code, meta } = error as { code?: string; meta?: { code?: string } };
+    if (code === "P2003" || (code === "P2010" && ["23001", "23503"].includes(meta?.code ?? ""))) {
       throw new HttpError(
         409,
         "No podés eliminar una categoría que contiene productos",
@@ -229,7 +257,8 @@ adminRouter.get("/products", async (request, response) => {
       { sku: { contains: query.search, mode: "insensitive" as const } },
       { brand: { contains: query.search, mode: "insensitive" as const } },
     ] } : {}),
-    ...(query.category === "NONE" ? { categoryId: null } : query.category !== "ALL" ? { categoryId: query.category } : {}),
+    ...(query.category === "NONE" ? { categoryId: null } : query.category !== "ALL"
+      ? { category: { OR: [{ id: query.category }, { parentId: query.category }] } } : {}),
     ...(query.visibility === "ACTIVE" ? { active: true } : query.visibility === "HIDDEN" ? { active: false } : {}),
   };
   const [products, total, all, active, lowStock, subscription] = await Promise.all([

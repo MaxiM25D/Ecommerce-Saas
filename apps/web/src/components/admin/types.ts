@@ -4,7 +4,8 @@ export type Category = {
   id: string;
   name: string;
   slug: string;
-  _count?: { products: number };
+  parentId: string | null;
+  _count?: { products: number; children?: number };
 };
 
 export type Product = {

@@ -101,6 +101,12 @@ export function ProductCatalogPage({
     [categorySlug, store?.categories],
   );
   const title = activeCategory?.name ?? "Todos los productos";
+  const categoryRoot = activeCategory?.parentId
+    ? store?.categories?.find((item) => item.id === activeCategory.parentId)
+    : activeCategory;
+  const branches = categoryRoot
+    ? (store?.categories ?? []).filter((item) => item.parentId === categoryRoot.id)
+    : [];
   const hasFilters = Boolean(search || category || brand || minPrice || maxPrice);
   const primaryColor = store?.settings?.primaryColor ?? "#9A6B43";
 
@@ -132,7 +138,6 @@ export function ProductCatalogPage({
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.2em]" style={{ color: primaryColor }}>Catálogo</p>
             <h1 className="mt-2 text-4xl font-semibold tracking-[-0.045em] sm:text-5xl">{title}</h1>
-            <p className="mt-3 text-sm text-stone-500">{catalog.pagination.total} productos para explorar</p>
           </div>
           <label className="relative block w-full lg:max-w-md">
             <span className="sr-only">Buscar productos</span>
@@ -148,6 +153,15 @@ export function ProductCatalogPage({
           </label>
         </div>
 
+        {categoryRoot && branches.length > 0 && (
+          <nav aria-label="Subcategorías" className="mt-6 flex flex-wrap gap-2">
+            {[categoryRoot, ...branches].map((item) => (
+              <Link aria-current={item.id === activeCategory?.id ? "page" : undefined} className={`rounded-full border px-4 py-2 text-sm font-medium transition-colors ${item.id === activeCategory?.id ? "border-transparent bg-[var(--store-secondary-soft-strong)] text-[var(--store-secondary)]" : "border-stone-200 bg-white text-stone-700 hover:bg-stone-100"}`} key={item.id} href={`/tienda/${slug}/categoria/${item.slug}`}>
+                {item.id === categoryRoot.id ? `Ver todo · ${item.name}` : item.name}
+              </Link>
+            ))}
+          </nav>
+        )}
         <CatalogFilters categories={store.categories ?? []} category={category} fixedCategory={Boolean(categorySlug)} brand={brand} brands={catalog.facets.brands} minPrice={minPrice} maxPrice={maxPrice} search={search} color={primaryColor} onClear={clearFilters} onChange={(key, value) => resetPageAnd(() => ({ category: setCategory, brand: setBrand, minPrice: setMinPrice, maxPrice: setMaxPrice, search: setSearch })[key](value))} />
         <div className="mt-6 flex items-center justify-between gap-4">
           <p role="status" className="text-sm text-stone-500">{catalogLoading ? "Actualizando resultados…" : `${catalog.pagination.total} ${catalog.pagination.total === 1 ? "producto encontrado" : "productos encontrados"}`}</p>

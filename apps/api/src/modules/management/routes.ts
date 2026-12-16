@@ -66,17 +66,21 @@ managementRouter.get("/catalog", async (request, response) => {
   const where = {
     tenantId: tenant.id,
     active: true,
-    ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+    ...(query.categoryId ? { category: { OR: [{ id: query.categoryId }, { parentId: query.categoryId }] } } : {}),
     ...(query.search ? { OR: [
       { name: { contains: query.search, mode: "insensitive" as const } },
       { sku: { contains: query.search, mode: "insensitive" as const } },
       { brand: { contains: query.search, mode: "insensitive" as const } },
-      { category: { name: { contains: query.search, mode: "insensitive" as const } } },
+      { category: { OR: [
+        { name: { contains: query.search, mode: "insensitive" as const } },
+        { parent: { name: { contains: query.search, mode: "insensitive" as const } } },
+      ] } },
     ] } : {}),
   };
+  const categorySelect = { id: true, name: true, parent: { select: { name: true } } } as const;
   const productSelect = {
     id: true, name: true, sku: true, priceInCents: true, bankTransferPriceInCents: true, cashPriceInCents: true, stock: true, images: true,
-    category: { select: { id: true, name: true } },
+    category: { select: categorySelect },
     variants: {
       where: { active: true },
       orderBy: { name: "asc" as const },
@@ -90,9 +94,12 @@ managementRouter.get("/catalog", async (request, response) => {
       select: { bankTransferDiscountPercentage: true, cashDiscountPercentage: true, paymentDiscountsCombinableWithCoupons: true },
     }),
     database.category.findMany({
-      where: { tenantId: tenant.id, products: { some: { active: true } } },
+      where: { tenantId: tenant.id, OR: [
+        { products: { some: { active: true } } },
+        { children: { some: { products: { some: { active: true } } } } },
+      ] },
       orderBy: { name: "asc" },
-      select: { id: true, name: true },
+      select: categorySelect,
     }),
     database.product.count({ where }),
   ]);

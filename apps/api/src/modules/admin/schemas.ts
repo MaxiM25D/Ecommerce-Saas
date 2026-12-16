@@ -65,6 +65,7 @@ export const createCategorySchema = z
   .object({
     name: z.string().trim().min(2).max(80),
     slug,
+    parentId: resourceId.nullable().optional(),
   })
   .strict();
 

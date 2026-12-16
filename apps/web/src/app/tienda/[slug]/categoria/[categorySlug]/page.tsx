@@ -6,5 +6,5 @@ export default async function PublicCategoryPage({
   params: Promise<{ slug: string; categorySlug: string }>;
 }) {
   const { slug, categorySlug } = await params;
-  return <ProductCatalogPage categorySlug={categorySlug} slug={slug} />;
+  return <ProductCatalogPage key={categorySlug} categorySlug={categorySlug} slug={slug} />;
 }

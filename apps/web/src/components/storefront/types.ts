@@ -2,6 +2,7 @@ export type StorefrontCategory = {
   id: string;
   name: string;
   slug: string;
+  parentId: string | null;
   _count: { products: number };
 };
 

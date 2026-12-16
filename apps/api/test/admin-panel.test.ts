@@ -352,3 +352,40 @@ test("las referencias de SKU muestran la serie de la tienda en orden de alta", a
   assert.equal(taken.inUse, true);
   await staffAgent.get(route).expect(403);
 });
+
+test("las subcategorías se aíslan por tienda y sus productos aparecen en la categoría principal", async () => {
+  const categories = "/api/admin/categories";
+  const { body: root } = await ownerAgent.post(categories).send({ name: "Aros", slug: "aros" }).expect(201);
+  const { body: gold } = await ownerAgent.post(categories).send({
+    name: "Acero dorado", slug: "aros-acero-dorado", parentId: root.category.id,
+  }).expect(201);
+  const { body: silver } = await ownerAgent.post(categories).send({
+    name: "Acero blanco", slug: "aros-acero-blanco", parentId: root.category.id,
+  }).expect(201);
+  await ownerAgent.post(categories).send({ name: "Otro nivel", slug: "otro-nivel", parentId: gold.category.id }).expect(400);
+  await ownerAgent.post(categories).send({ name: "Otra tienda", slug: "otra-tienda", parentId: otherCategoryId }).expect(400);
+  await ownerAgent.patch(`${categories}/${root.category.id}`).send({ parentId: root.category.id }).expect(400);
+  await ownerAgent.delete(`${categories}/${root.category.id}`).expect(409);
+
+  const item = { priceInCents: 1000, stock: 1 };
+  await ownerAgent.post("/api/admin/products").send({
+    ...item, name: "Aro dorado", sku: "AR-DOR-001", slug: "aro-dorado", categoryId: gold.category.id,
+  }).expect(201);
+  await ownerAgent.post("/api/admin/products").send({
+    ...item, name: "Aro blanco", sku: "AR-BLA-001", slug: "aro-blanco", categoryId: silver.category.id, active: false,
+  }).expect(201);
+  const { body: managed } = await ownerAgent.get("/api/admin/products").query({ category: root.category.id }).expect(200);
+  assert.equal(managed.pagination.total, 2);
+  const { body: inStore } = await ownerAgent.get("/api/admin/management/catalog").query({ categoryId: root.category.id }).expect(200);
+  assert.deepEqual(inStore.products.map(({ sku }: { sku: string }) => sku), ["AR-DOR-001"]);
+  const publicCatalog = `/api/storefront/${ownerSlug}`;
+  const { body: { store } } = await request(app).get(publicCatalog).expect(200);
+  assert.equal(store.categories.find(({ id }: { id: string }) => id === root.category.id)._count.products, 1);
+  assert.equal(store.categories.find(({ id }: { id: string }) => id === gold.category.id).parentId, root.category.id);
+  assert.equal(store.categories.some(({ id }: { id: string }) => id === silver.category.id), false);
+  for (const slug of ["aros", "aros-acero-dorado"]) {
+    const { body } = await request(app).get(publicCatalog + "/products").query({ category: slug }).expect(200);
+    assert.deepEqual(body.products.map(({ sku }: { sku: string }) => sku), ["AR-DOR-001"]);
+  }
+  await ownerAgent.delete(`${categories}/${gold.category.id}`).expect(409);
+});
