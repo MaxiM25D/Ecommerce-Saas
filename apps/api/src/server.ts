@@ -4,6 +4,7 @@ import { database } from "./database.js";
 import { releaseExpiredReservations } from "./services/orders.js";
 import { log } from "./services/logger.js";
 import { processPendingNotifications } from "./services/notifications.js";
+import { queueProductStockAlerts } from "./services/stock-alerts.js";
 import { processDueBillingCancellations, processExpiredTrials } from "./services/saas-billing.js";
 import { expireManualSubscriptions } from "./services/saas-transfers.js";
 
@@ -44,6 +45,7 @@ async function sweepNotifications(): Promise<void> {
   if (notificationSweepRunning) return;
   notificationSweepRunning = true;
   try {
+    await queueProductStockAlerts().catch((error) => log("error", "stock_alert_queue_failed", { error }));
     const result = await processPendingNotifications();
     if (result.sent > 0 || result.failed > 0) log("info", "notification_queue_processed", result);
   } catch (error) {

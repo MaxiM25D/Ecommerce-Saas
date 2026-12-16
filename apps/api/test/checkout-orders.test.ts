@@ -60,6 +60,8 @@ before(async () => {
       sku: "CHECKOUT-001",
       slug: "producto-checkout",
       name: "Producto Checkout",
+      images: ["https://images.example.test/checkout-original.jpg"],
+      featured: true,
       priceInCents: 123400,
       stock: 5,
       active: true,
@@ -139,9 +141,17 @@ test("checkout copia precios y productos y descuenta stock", async () => {
   assert.equal(deliveredNotification.status, "SENT");
   assert.equal(deliveredNotification.attempts, 1);
 
-  await database.product.update({ where: { id: productId }, data: { priceInCents: 999900 } });
+  await database.product.update({ where: { id: productId }, data: {
+    priceInCents: 999900, images: ["https://images.example.test/checkout-actual.jpg"],
+  } });
   const snapshot = await database.orderItem.findFirstOrThrow({ where: { orderId } });
   assert.equal(snapshot.unitPriceInCents, 123400);
+  const detail = await ownerAgent.get(`/api/admin/orders/${orderId}`).expect(200);
+  assert.equal(detail.body.order.items[0].productImageUrl, "https://images.example.test/checkout-original.jpg");
+  assert.deepEqual(detail.body.order.items[0].product.images, ["https://images.example.test/checkout-actual.jpg"]);
+  const restocked = await ownerAgent.patch(`/api/admin/products/${productId}`).send({ stock: 3 }).expect(200);
+  assert.equal(restocked.body.product.featured, true);
+  assert.deepEqual(restocked.body.product.images, ["https://images.example.test/checkout-actual.jpg"]);
 });
 
 test("el seguimiento público requiere el token secreto del pedido", async () => {

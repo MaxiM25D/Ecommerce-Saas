@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { ApiError, apiAbsoluteUrl, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
+import { OrderItemImage } from "./order-item-image";
 import type { OrderDetail, OrderSummary, Role } from "./types";
 import { EmptyState, Field, Tip, panelStyles as styles } from "./guided-panel";
 
@@ -78,7 +79,7 @@ export function OrdersView({ role }: { role: Role }) {
   useEffect(() => {
     if (!selected) return;
     const previous = document.body.style.overflow;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setSelected(null); };
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) setSelected(null); };
     document.body.style.overflow = "hidden"; document.addEventListener("keydown", close);
     return () => { document.body.style.overflow = previous; document.removeEventListener("keydown", close); };
   }, [selected]);
@@ -282,14 +283,16 @@ export function OrdersView({ role }: { role: Role }) {
             <Section title="Productos">
               <div className="divide-y divide-stone-100">
                 {selected.items.map((item) => (
-                  <div className="flex justify-between gap-4 py-3" key={item.id}>
-                    <div>
+                  <div className="flex items-center gap-3 py-2.5" key={item.id}>
+                    <OrderItemImage name={item.productName} src={item.productImageUrl ?? item.product?.images[0]} />
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold">{item.productName}</p>
+                      {item.variantName && <p className="text-xs text-stone-600">{item.variantName}</p>}
                       <p className="text-xs text-stone-400">
                         {item.quantity} × {item.listUnitPriceInCents > item.unitPriceInCents && <span className="mr-1 line-through">{money(item.listUnitPriceInCents, selected.currency)}</span>}{money(item.unitPriceInCents, selected.currency)}
                       </p>
                     </div>
-                    <strong className="text-sm">{money(item.subtotalInCents, selected.currency)}</strong>
+                    <strong className="shrink-0 text-sm">{money(item.subtotalInCents, selected.currency)}</strong>
                   </div>
                 ))}
               </div>

@@ -15,6 +15,7 @@ import { useCart } from "./cart-context";
 import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
 import { specialUnitPrice } from "./payment-pricing";
+import { hasProductStock, RestockAlert } from "./restock-alert";
 
 const emptyProducts: StorefrontProduct[] = [];
 
@@ -55,8 +56,9 @@ function Catalog({ store }: { store: PublicStore }) {
   const products = store.products ?? emptyProducts;
   const mainCategories = (store.categories ?? []).filter((category) => !category.parentId);
   const primaryColor = store.settings?.primaryColor ?? "#9A6B43";
-  const featuredProducts = products.filter((product) => product.featured).slice(0, 4);
-  const recentProducts = products.filter((product) => !product.featured).slice(0, 8);
+  const featuredProducts = products.filter((product) => product.featured && hasProductStock(product)).slice(0, 4);
+  const featuredIds = new Set(featuredProducts.map(({ id }) => id));
+  const recentProducts = products.filter((product) => !featuredIds.has(product.id)).slice(0, 8);
   const homeProducts = recentProducts.length > 0 ? recentProducts : products.slice(0, 8);
 
   return (
@@ -197,6 +199,7 @@ export function ProductCard({
 }) {
   const { addItem } = useCart();
   const transferPrice = specialUnitPrice(product, "BANK_TRANSFER", settings);
+  const available = hasProductStock(product);
   return (
     <article className="group min-w-0 rounded-[var(--store-radius)] border border-stone-200/80 bg-white p-2.5 shadow-[0_10px_35px_rgba(28,20,28,0.04)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_45px_rgba(28,20,28,0.10)] sm:p-3">
       <Link
@@ -209,12 +212,12 @@ export function ProductCard({
             image={product.images[0]}
             name={product.name}
           />
-          {product.stock === 0 && (
+          {!available && (
             <span className="absolute left-3 top-3 rounded-full bg-white px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider">
               Sin stock
             </span>
           )}
-          {product.featured && product.stock > 0 && (
+          {product.featured && available && (
             <span className="absolute left-3 top-3 rounded-full bg-stone-950 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-white">
               Destacado
             </span>
@@ -232,7 +235,9 @@ export function ProductCard({
           </p>
         )}
       </Link>
-      {product.variants.length > 0 ? (
+      {!available ? (
+        <RestockAlert className="mt-3 text-xs" product={product} slug={storeSlug} />
+      ) : product.variants.length > 0 ? (
         <Link
           className="mt-3 block w-full rounded-full border border-stone-300 px-3 py-2.5 text-center text-xs font-bold transition hover:bg-stone-50"
           href={`/tienda/${storeSlug}/producto/${product.slug}`}
@@ -241,23 +246,20 @@ export function ProductCard({
         </Link>
       ) : (
         <button
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border px-3 py-2.5 text-xs font-bold transition hover:text-white disabled:cursor-not-allowed disabled:border-stone-200 disabled:bg-stone-100 disabled:text-stone-400"
-          disabled={product.stock === 0}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border px-3 py-2.5 text-xs font-bold transition hover:text-white"
           onClick={() => addItem(product)}
           onMouseEnter={(event) => {
-            if (product.stock > 0) {
-              event.currentTarget.style.backgroundColor = primaryColor;
-              event.currentTarget.style.color = "white";
-            }
+            event.currentTarget.style.backgroundColor = primaryColor;
+            event.currentTarget.style.color = "white";
           }}
           onMouseLeave={(event) => {
             event.currentTarget.style.backgroundColor = "transparent";
             event.currentTarget.style.color = primaryColor;
           }}
-          style={{ borderColor: product.stock > 0 ? primaryColor : undefined, color: product.stock > 0 ? primaryColor : undefined }}
+          style={{ borderColor: primaryColor, color: primaryColor }}
           type="button"
         >
-          {product.stock > 0 ? <><ShoppingBag size={14} /> Agregar</> : "No disponible"}
+          <ShoppingBag size={14} /> Agregar
         </button>
       )}
     </article>

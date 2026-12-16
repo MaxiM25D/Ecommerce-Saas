@@ -144,6 +144,9 @@ export type OrderDetail = OrderSummary & {
     id: string;
     sku: string;
     productName: string;
+    variantName?: string | null;
+    productImageUrl?: string | null;
+    product?: { images: string[] } | null;
     quantity: number;
     listUnitPriceInCents: number;
     unitPriceInCents: number;

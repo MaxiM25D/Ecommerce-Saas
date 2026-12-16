@@ -18,6 +18,7 @@ import { StorefrontError, StorefrontLoading } from "./catalog-page";
 import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
 import { specialUnitPrice } from "./payment-pricing";
+import { hasProductStock, RestockAlert } from "./restock-alert";
 
 export function ProductDetailPage({
   slug,
@@ -72,7 +73,7 @@ function ProductDetail({
   const [selectedImage, setSelectedImage] = useState(product.images[0]);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
-  const [variantId, setVariantId] = useState(product.variants[0]?.id ?? "");
+  const [variantId, setVariantId] = useState(product.variants.find((variant) => variant.stock > 0)?.id ?? product.variants[0]?.id ?? "");
   const { addItem } = useCart();
   const currency = store.settings?.currency ?? "ARS";
   const selectedVariant = product.variants.find(
@@ -234,6 +235,7 @@ function ProductDetail({
               </button>
             </div>
           ) : <p className="mt-7 text-sm font-medium text-stone-600">Producto sin stock</p>}
+          {!hasProductStock(product) && <RestockAlert className="mt-3 sm:w-fit sm:px-5" product={product} slug={store.slug} />}
 
           <div className="mt-9 grid gap-3 border-t border-stone-200 pt-7 sm:grid-cols-2">
             <InfoCard icon={<ShieldCheck size={18} />} title="Compra segura" text="Tus datos están protegidos" />

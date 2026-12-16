@@ -73,7 +73,7 @@ export const updateCategorySchema = createCategorySchema
   .partial()
   .refine((input) => Object.keys(input).length > 0, "Enviá al menos un campo");
 
-export const createProductSchema = z
+const productSchema = z
   .object({
     categoryId: resourceId.nullable().optional(),
     sku: z.string().trim().toUpperCase().min(2).max(64),
@@ -84,12 +84,12 @@ export const createProductSchema = z
     bankTransferPriceInCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
     cashPriceInCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
     stock: z.number().int().min(0).max(2_000_000_000),
-    images: z.array(z.url().max(2048)).max(8).default([]),
-    active: z.boolean().default(true),
+    images: z.array(z.url().max(2048)).max(8),
+    active: z.boolean(),
     brand: z.string().trim().max(100).nullable().optional(),
-    tags: z.array(z.string().trim().min(1).max(50)).max(20).default([]),
-    featured: z.boolean().default(false),
-    featuredOrder: z.number().int().min(0).max(10_000).default(0),
+    tags: z.array(z.string().trim().min(1).max(50)).max(20),
+    featured: z.boolean(),
+    featuredOrder: z.number().int().min(0).max(10_000),
     weightInGrams: z.number().int().positive().max(10_000_000).nullable().optional(),
     widthInMm: z.number().int().positive().max(100_000).nullable().optional(),
     heightInMm: z.number().int().positive().max(100_000).nullable().optional(),
@@ -97,7 +97,15 @@ export const createProductSchema = z
   })
   .strict();
 
-export const updateProductSchema = createProductSchema
+export const createProductSchema = productSchema.extend({
+  images: productSchema.shape.images.default([]),
+  active: productSchema.shape.active.default(true),
+  tags: productSchema.shape.tags.default([]),
+  featured: productSchema.shape.featured.default(false),
+  featuredOrder: productSchema.shape.featuredOrder.default(0),
+});
+
+export const updateProductSchema = productSchema
   .partial()
   .refine((input) => Object.keys(input).length > 0, "Enviá al menos un campo");
 

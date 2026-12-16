@@ -632,13 +632,18 @@ adminRouter.get("/orders", async (request, response) => {
   response.json({ orders });
 });
 
+const orderItemsWithImages = {
+  orderBy: { createdAt: "asc" as const },
+  include: { product: { select: { images: true } } },
+};
+
 adminRouter.get("/orders/:id", async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
   const order = await database.order.findFirst({
     where: { id, tenantId: tenant.id },
     include: {
-      items: { orderBy: { createdAt: "asc" } },
+      items: orderItemsWithImages,
       paymentReceipt: {
         select: {
           id: true,
@@ -875,7 +880,7 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
       where: { id },
       data,
       include: {
-        items: { orderBy: { createdAt: "asc" } },
+        items: orderItemsWithImages,
         paymentReceipt: {
           select: {
             id: true,
@@ -946,7 +951,7 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
       return transaction.order.findUniqueOrThrow({
         where: { id },
         include: {
-          items: { orderBy: { createdAt: "asc" } },
+          items: orderItemsWithImages,
           paymentReceipt: {
             select: {
               id: true,
@@ -1125,7 +1130,7 @@ adminRouter.post(
       return transaction.order.findUniqueOrThrow({
         where: { id },
         include: {
-          items: { orderBy: { createdAt: "asc" } },
+          items: orderItemsWithImages,
           paymentReceipt: true,
           shipment: true,
           statusHistory: { orderBy: { createdAt: "asc" } },

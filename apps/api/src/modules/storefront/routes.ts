@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import multer from "multer";
+import type { ProductOrderByWithRelationInput, ProductWhereInput } from "@infinityshop/database";
 
 import { database } from "../../database.js";
 import { HttpError } from "../../errors.js";
@@ -17,6 +18,7 @@ import {
   customerLoginSchema,
   customerRegisterSchema,
   shippingQuoteSchema,
+  stockAlertSchema,
   storefrontProductsQuerySchema,
 } from "./schemas.js";
 import { createCheckoutPreference } from "../../services/mercado-pago.js";
@@ -37,6 +39,7 @@ import {
 import { requireCustomerSession } from "../../services/customer-auth.js";
 import { calculateShippingQuotes } from "../../services/shipping-quotes.js";
 import { applyPaymentPricing } from "../../services/payment-pricing.js";
+import { productInStock } from "../../services/stock-alerts.js";
 
 export const storefrontRouter = Router();
 
@@ -70,6 +73,28 @@ const productSelection = {
   },
   category: { select: { id: true, name: true, slug: true } },
 } as const;
+
+async function catalogProducts(where: ProductWhereInput, orderBy: ProductOrderByWithRelationInput[], skip: number, take: number) {
+  const available = { AND: [where, productInStock] };
+  const unavailable = { AND: [where, { NOT: productInStock }] };
+  return database.$transaction(async (transaction) => {
+    const [inStock, total] = await Promise.all([
+      transaction.product.count({ where: available }),
+      transaction.product.count({ where }),
+    ]);
+    const availableSlots = Math.min(take, Math.max(0, inStock - skip));
+    const sort = [...orderBy, { id: "asc" as const }];
+    const [first, last] = await Promise.all([
+      availableSlots ? transaction.product.findMany({ where: available, orderBy: sort, skip, take: availableSlots, select: productSelection }) : [],
+      take > availableSlots ? transaction.product.findMany({
+        where: unavailable, orderBy: sort, skip: Math.max(0, skip - inStock),
+        take: take - availableSlots, select: productSelection,
+      }) : [],
+    ]);
+    return { products: [...first, ...last.map((product) => ({ ...product, featured: false }))], total };
+  }, { isolationLevel: "RepeatableRead" });
+}
+
 const publicSettingsSelection = {
   description: true,
   logoUrl: true,
@@ -140,6 +165,7 @@ const checkoutLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "RATE_LIMITED", message: "Demasiados intentos de compra. Esperá unos minutos y volvé a intentar." },
 });
+const stockAlertLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: "draft-8", legacyHeaders: false });
 const shippingQuoteLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 120,
@@ -153,6 +179,7 @@ storefrontRouter.get("/:slug", async (request, response) => {
   const store = await database.tenant.findFirst({
     where: { slug, status: "ACTIVE" },
     select: {
+      id: true,
       name: true,
       slug: true,
       settings: { select: publicSettingsSelection },
@@ -202,32 +229,22 @@ storefrontRouter.get("/:slug", async (request, response) => {
           _count: { select: { products: { where: { active: true } } } },
         },
       },
-      products: {
-        where: { active: true },
-        orderBy: [
-          { featured: "desc" },
-          { featuredOrder: "asc" },
-          { createdAt: "desc" },
-        ],
-        take: 12,
-        select: productSelection,
-      },
     },
   });
 
   if (!store) throw new HttpError(404, "Tienda no encontrada");
   await database.analyticsEvent.create({
     data: {
-      tenantId: (await database.tenant.findUnique({
-        where: { slug },
-        select: { id: true },
-      }))!.id,
+      tenantId: store.id,
       type: "STOREFRONT_VIEW",
       sessionId: request.get("x-store-session")?.slice(0, 100),
     },
   });
   const ownerVerified = store.memberships.some(({ user }) => Boolean(user.emailVerifiedAt));
-  const { mercadoPagoConnection, memberships: _memberships, categories, ...publicStore } = store;
+  const { products } = await catalogProducts({ tenantId: store.id, active: true }, [
+    { featured: "desc" }, { featuredOrder: "asc" }, { createdAt: "desc" },
+  ], 0, 12);
+  const { id: _id, mercadoPagoConnection, memberships: _memberships, categories, ...publicStore } = store;
   const childProducts = new Map<string, number>();
   for (const { parentId, _count } of categories) {
     if (parentId) childProducts.set(parentId, (childProducts.get(parentId) ?? 0) + _count.products);
@@ -235,6 +252,7 @@ storefrontRouter.get("/:slug", async (request, response) => {
   response.json({
     store: {
       ...publicStore,
+      products,
       categories: categories.map((category) => ({
         ...category,
         _count: { products: category._count.products + (childProducts.get(category.id) ?? 0) },
@@ -304,15 +322,8 @@ storefrontRouter.get("/:slug/products", async (request, response) => {
                 { createdAt: "desc" as const },
               ];
 
-  const [products, total, facetProducts] = await Promise.all([
-    database.product.findMany({
-      where,
-      orderBy,
-      skip: (query.page - 1) * query.limit,
-      take: query.limit,
-      select: productSelection,
-    }),
-    database.product.count({ where }),
+  const [{ products, total }, facetProducts] = await Promise.all([
+    catalogProducts(where, orderBy, (query.page - 1) * query.limit, query.limit),
     database.product.findMany({
       where: { tenantId: tenant.id, active: true },
       select: { brand: true, tags: true },
@@ -332,6 +343,22 @@ storefrontRouter.get("/:slug/products", async (request, response) => {
       tags: [...new Set(facetProducts.flatMap(({ tags }) => tags))].sort(),
     },
   });
+});
+
+storefrontRouter.post("/:slug/products/:productSlug/stock-alert", stockAlertLimiter, async (request, response) => {
+  const slug = tenantSlug.parse(request.params.slug);
+  const productSlug = tenantSlug.parse(request.params.productSlug);
+  const { email } = stockAlertSchema.parse(request.body);
+  const where = { slug: productSlug, active: true, tenant: { slug, status: "ACTIVE" as const } };
+  const product = await database.product.findFirst({ where, select: { id: true, tenantId: true } });
+  if (!product) throw new HttpError(404, "Producto no encontrado");
+  const unavailable = await database.product.findFirst({ where: { id: product.id, AND: [where], NOT: productInStock }, select: { id: true } });
+  if (!unavailable) throw new HttpError(409, "El producto ya está disponible. Actualizá la página para verlo.");
+  await database.productStockAlert.createMany({
+    data: [{ tenantId: product.tenantId, productId: product.id, email }],
+    skipDuplicates: true,
+  });
+  response.sendStatus(204);
 });
 
 storefrontRouter.post(
@@ -880,6 +907,7 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
             id: true,
             sku: true,
             name: true,
+            images: true,
             categoryId: true,
             priceInCents: true,
             bankTransferPriceInCents: true,
@@ -1209,6 +1237,7 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
             variantId: line.variant?.id,
             sku: line.sku,
             productName: line.product.name,
+            productImageUrl: line.product.images[0],
             variantName: line.variant?.name,
             quantity: line.quantity,
             listUnitPriceInCents: line.listUnitPriceInCents,
@@ -1354,7 +1383,7 @@ storefrontRouter.get("/:slug/orders/:orderId", async (request, response) => {
         unitPriceInCents: item.unitPriceInCents,
         paymentDiscountInCents: item.paymentDiscountInCents,
         subtotalInCents: item.subtotalInCents,
-        image: item.product?.images[0] ?? null,
+        image: item.productImageUrl ?? item.product?.images[0] ?? null,
         productSlug: item.product?.slug ?? null,
       })),
       customer: {

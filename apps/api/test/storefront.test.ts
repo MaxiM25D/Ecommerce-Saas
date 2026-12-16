@@ -5,6 +5,8 @@ import request from "supertest";
 
 import { app } from "../src/app.js";
 import { database } from "../src/database.js";
+import { processPendingNotifications } from "../src/services/notifications.js";
+import { queueProductStockAlerts } from "../src/services/stock-alerts.js";
 
 const alphaSlug = "storefront-alpha";
 const betaSlug = "storefront-beta";
@@ -217,4 +219,43 @@ test("el comprador inicia sesión y solo ve pedidos de esa tienda", async () => 
 
 test("las tiendas suspendidas no tienen storefront público", async () => {
   assert.equal((await request(app).get(`/api/storefront/${suspendedSlug}`)).status, 404);
+});
+
+test("los agotados quedan después de los disponibles y la reposición avisa una sola vez", async () => {
+  const tenant = await database.tenant.findUniqueOrThrow({ where: { slug: alphaSlug } });
+  const soldOut = await database.product.create({ data: {
+    tenantId: tenant.id, sku: "RESTOCK-01", name: "Aro agotado", slug: "aro-agotado",
+    priceInCents: 100, featured: true, stock: 10,
+    variants: { create: { sku: "RESTOCK-01-D", name: "Dorado", options: {}, priceInCents: 100, stock: 0 } },
+  }, include: { variants: true } });
+  const catalog = `/api/storefront/${alphaSlug}/products`;
+  const first = await request(app).get(catalog).query({ sort: "price_asc", limit: 2 }).expect(200);
+  assert.deepEqual(first.body.products.map(({ slug }: { slug: string }) => slug), ["remera-publica", "campera-publica"]);
+  const second = await request(app).get(catalog).query({ sort: "price_asc", limit: 2, page: 2 }).expect(200);
+  assert.equal(second.body.products[0].slug, soldOut.slug);
+  assert.equal(second.body.products[0].featured, false);
+
+  const email = "aviso@catalogo.test";
+  const path = `${catalog}/${soldOut.slug}/stock-alert`;
+  await request(app).post(`/api/storefront/${betaSlug}/products/${soldOut.slug}/stock-alert`).send({ email }).expect(404);
+  await request(app).post(`${catalog}/remera-publica/stock-alert`).send({ email }).expect(409);
+  await Promise.all([
+    request(app).post(path).send({ email }).expect(204),
+    request(app).post(path).send({ email: email.toUpperCase() }).expect(204),
+  ]);
+  assert.equal(await database.productStockAlert.count({ where: { productId: soldOut.id } }), 1);
+  await queueProductStockAlerts();
+  assert.equal(await database.notificationLog.count({ where: { recipient: email } }), 0);
+
+  await database.productVariant.update({ where: { id: soldOut.variants[0]!.id }, data: { stock: 1 } });
+  await Promise.all([queueProductStockAlerts(), queueProductStockAlerts()]);
+  const notices = await database.notificationLog.findMany({ where: { recipient: email, event: "PRODUCT_BACK_IN_STOCK" } });
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]!.actionUrl, `/tienda/${alphaSlug}/producto/${soldOut.slug}`);
+  assert.equal(await database.productStockAlert.count({ where: { productId: soldOut.id } }), 0);
+  await processPendingNotifications();
+  assert.equal((await database.notificationLog.findUniqueOrThrow({ where: { id: notices[0]!.id } })).status, "SENT");
+  const restocked = await request(app).get(catalog).query({ sort: "price_asc", limit: 1 }).expect(200);
+  assert.equal(restocked.body.products[0].slug, soldOut.slug);
+  assert.equal(restocked.body.products[0].featured, true);
 });

@@ -301,7 +301,7 @@ managementRouter.post("/sales", async (request, response) => {
     });
     await transaction.orderItem.createMany({ data: pricedLines.map(({ product, variant, quantity, listUnitPriceInCents, unitPriceInCents, paymentDiscountInCents: linePaymentDiscount }) => ({
       tenantId: auth.tenant.id, orderId: created.id, productId: product.id, variantId: variant?.id ?? null, sku: variant?.sku ?? product.sku,
-      productName: product.name, variantName: variant?.name ?? null, quantity, listUnitPriceInCents, unitPriceInCents,
+      productName: product.name, productImageUrl: product.images[0], variantName: variant?.name ?? null, quantity, listUnitPriceInCents, unitPriceInCents,
       paymentDiscountInCents: linePaymentDiscount, subtotalInCents: quantity * unitPriceInCents,
     })) });
     await transaction.orderStatusHistory.create({ data: { tenantId: auth.tenant.id, orderId: created.id, status: "DELIVERED", changedByUserId: auth.user.id, note: "Venta registrada en el local" } });

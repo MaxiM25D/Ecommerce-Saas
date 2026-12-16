@@ -150,6 +150,7 @@ enum NotificationEvent {
   ORDER_PAID
   ORDER_SHIPPED
   ORDER_READY_FOR_PICKUP
+  PRODUCT_BACK_IN_STOCK
   CART_ABANDONED
 }
 
@@ -496,6 +497,7 @@ model Product {
   orderItems     OrderItem[]
   variants       ProductVariant[]
   stockMovements StockMovement[]
+  stockAlerts    ProductStockAlert[]
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
@@ -504,6 +506,18 @@ model Product {
   @@unique([tenantId, id])
   @@index([tenantId, active])
   @@index([tenantId, categoryId])
+}
+
+model ProductStockAlert {
+  id        String   @id @default(cuid())
+  tenantId  String
+  productId String
+  email     String
+  createdAt DateTime @default(now())
+  product   Product @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, productId, email])
+  @@index([createdAt])
 }
 
 model ProductVariant {
@@ -864,6 +878,7 @@ model OrderItem {
   variantId        String?
   sku              String
   productName      String
+  productImageUrl  String?
   variantName      String?
   quantity         Int
   listUnitPriceInCents Int

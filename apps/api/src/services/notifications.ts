@@ -10,6 +10,7 @@ const defaults: Record<NotificationEvent, { subject: (store: string) => string; 
   ORDER_PAID: { subject: (store) => `Pago confirmado en ${store}`, message: "Confirmamos el pago de tu pedido. Ya estamos trabajando para prepararlo." },
   ORDER_SHIPPED: { subject: (store) => `Tu pedido de ${store} fue enviado`, message: "Tu compra ya está en camino." },
   ORDER_READY_FOR_PICKUP: { subject: (store) => `Tu pedido de ${store} está listo para retirar`, message: "Tu compra ya está preparada. Revisá el punto de retiro, los horarios y las indicaciones antes de acercarte." },
+  PRODUCT_BACK_IN_STOCK: { subject: (store) => `Volvió el stock en ${store}`, message: "Te avisamos porque pediste una notificación de reposición." },
   CART_ABANDONED: { subject: (store) => `Tu carrito te espera en ${store}`, message: "Guardamos los productos que elegiste para que puedas completar tu compra." },
 };
 
@@ -132,7 +133,8 @@ export async function processPendingNotifications(batchSize = 20): Promise<{ sen
         subject: notification.subject,
         message: notification.message,
         actionUrl: notification.actionUrl,
-        actionLabel: notification.event === "MERCHANT_ORDER_CREATED" ? "Ver pedidos en el panel" : undefined,
+        actionLabel: notification.event === "MERCHANT_ORDER_CREATED" ? "Ver pedidos en el panel"
+          : notification.event === "PRODUCT_BACK_IN_STOCK" ? "Ver producto" : undefined,
       });
       await database.notificationLog.update({ where: { id: notification.id }, data: { status: "SENT", sentAt: new Date(), lockedAt: null, error: null, actionUrl: "" } });
       sent += 1;
