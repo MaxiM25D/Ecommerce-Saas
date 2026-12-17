@@ -379,8 +379,7 @@ export async function processMercadoPagoWebhook(
     where: { id: payment.external_reference, tenantId: connection.tenantId },
     include: {
       order: {
-        include: {
-          items: { select: { productId: true, quantity: true } },
+        select: {
           tenant: { select: { slug: true } },
         },
       },
@@ -398,12 +397,9 @@ export async function processMercadoPagoWebhook(
   }
   const status = normalizePaymentStatus(payment.status);
 
-  const paymentOutcome = await database.$transaction(async (transaction) => {
+  await database.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT id FROM "Order" WHERE id = ${attempt.orderId} AND "tenantId" = ${attempt.tenantId} FOR UPDATE`;
-    const current = await transaction.order.findFirst({
-      where: { id: attempt.orderId, tenantId: attempt.tenantId },
-      include: { items: { select: { productId: true, quantity: true } } },
-    });
+    const current = await transaction.order.findFirst({ where: { id: attempt.orderId, tenantId: attempt.tenantId } });
     if (!current) throw new HttpError(404, "Pedido no encontrado");
     await transaction.paymentAttempt.update({
       where: { id: attempt.id },
@@ -432,7 +428,7 @@ export async function processMercadoPagoWebhook(
         if (current.paymentStatus !== "APPROVED") {
           await notifyMerchantOfOrder({ ...current, paymentMethod: "MERCADO_PAGO", lateApproval: true }, transaction);
         }
-        return "LATE_APPROVAL" as const;
+        return;
       }
       const paymentBecameApproved = current.paymentStatus !== "APPROVED";
       const statusChanged = current.status === "PENDING";
@@ -440,6 +436,7 @@ export async function processMercadoPagoWebhook(
         where: { id: current.id },
         data: {
           paymentStatus: "APPROVED",
+          paidAt: current.paidAt ?? new Date(),
           stockStatus: "COMMITTED",
           stockExpiresAt: null,
           ...(statusChanged ? { status: "CONFIRMED" } : {}),
@@ -456,26 +453,24 @@ export async function processMercadoPagoWebhook(
         });
       if (paymentBecameApproved) {
         await notifyMerchantOfOrder({ ...current, paymentMethod: "MERCADO_PAGO" }, transaction);
+        if (!current.paidAt && current.customerEmail) {
+          await dispatchTenantNotification({
+            tenantId: current.tenantId,
+            event: "ORDER_PAID",
+            recipient: current.customerEmail,
+            actionUrl: `/tienda/${attempt.order.tenant.slug}`,
+            orderId: current.id,
+          }, transaction);
+        }
       }
-      return paymentBecameApproved ? "APPROVED" as const : "UNCHANGED" as const;
+      return;
     }
 
     await transaction.order.update({
       where: { id: current.id },
       data: { paymentStatus: status },
     });
-    return "UNCHANGED" as const;
   });
-
-  if (paymentOutcome === "APPROVED") {
-    await dispatchTenantNotification({
-      tenantId: attempt.tenantId,
-      event: "ORDER_PAID",
-      recipient: attempt.order.customerEmail,
-      actionUrl: `/tienda/${attempt.order.tenant.slug}/pedido/${attempt.orderId}`,
-      orderId: attempt.orderId,
-    });
-  }
 
   if (["CANCELLED", "REFUNDED"].includes(status)) {
     await releaseReservedOrder(

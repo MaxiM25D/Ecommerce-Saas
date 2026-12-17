@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
+import { PDFDocument } from "pdf-lib";
 import request from "supertest";
 
 import { app } from "../src/app.js";
@@ -207,6 +209,7 @@ test("el panel administra estados y una cancelación repone stock una sola vez",
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.body.order.status, "CONFIRMED");
   assert.equal(confirmed.body.order.paymentStatus, "APPROVED");
+  await ownerAgent.get(`/api/admin/orders/${orderId}/purchase-receipt`).expect(200).expect("Content-Type", /application\/pdf/);
   assert.equal(
     await database.notificationLog.count({
       where: {
@@ -367,6 +370,8 @@ test("efectivo al retirar aplica el precio especial y permite preparar y entrega
   assert.match(seller.message, /Efectivo al retirar/);
 
   const adminOrder = `/api/admin/orders/${order.id}`;
+  const range = new URLSearchParams({ from: new Date(Date.now() - 60_000).toISOString(), to: new Date(Date.now() + 60_000).toISOString() });
+  await database.order.update({ where: { id: order.id }, data: { createdAt: new Date(Date.now() - 3 * 86_400_000) } });
   await otherAgent.patch(adminOrder).send({ status: "CONFIRMED" }).expect(404);
   await ownerAgent.patch(adminOrder).send({ paymentStatus: "APPROVED" }).expect(409);
   const confirmed = await ownerAgent.patch(adminOrder).send({ status: "CONFIRMED" }).expect(200);
@@ -376,6 +381,9 @@ test("efectivo al retirar aplica el precio especial y permite preparar y entrega
   await ownerAgent.patch(adminOrder).send({ status: "PREPARING" }).expect(200);
   const ready = await ownerAgent.patch(adminOrder).send({ status: "READY_FOR_PICKUP" }).expect(200);
   assert.equal(ready.body.order.paymentStatus, "PENDING");
+  await ownerAgent.get(`${adminOrder}/purchase-receipt`).expect(404);
+  const beforeCollection = await ownerAgent.get(`/api/admin/management/overview?${range}`).expect(200);
+  assert.ok(!beforeCollection.body.recentSales.some((sale: { id: string }) => sale.id === order.id));
   const readyRetry = await ownerAgent.patch(adminOrder).send({ status: "READY_FOR_PICKUP" }).expect(200);
   assert.equal(readyRetry.body.order.pickupReadyAt, ready.body.order.pickupReadyAt);
   const readyEmails = await database.notificationLog.findMany({ where: { orderId: order.id, event: "ORDER_READY_FOR_PICKUP" } });
@@ -395,9 +403,59 @@ test("efectivo al retirar aplica el precio especial y permite preparar y entrega
   assert.equal(collected.body.order.paymentStatus, "APPROVED");
   const repeated = await ownerAgent.patch(adminOrder).send(collectAndDeliver).expect(200);
   assert.equal(repeated.body.order.pickupCompletedAt, collected.body.order.pickupCompletedAt);
+  assert.equal(repeated.body.order.paidAt, collected.body.order.paidAt);
   assert.equal((await database.paymentAttempt.findFirstOrThrow({ where: { orderId: order.id, provider: "CASH" } })).status, "APPROVED");
   assert.equal(await database.notificationLog.count({ where: { orderId: order.id, event: "ORDER_PAID" } }), 1);
   assert.equal((await database.product.findUniqueOrThrow({ where: { id: product.id } })).stock, 1);
+  const overview = await ownerAgent.get(`/api/admin/management/overview?${range}`).expect(200);
+  assert.equal(overview.body.recentSales.find((sale: { id: string }) => sale.id === order.id)?.channel, "ONLINE");
+  assert.deepEqual(overview.body.today.channelBreakdown, [{ channel: "ONLINE", paymentMethod: "CASH", _count: 1, _sum: { totalInCents: 82_000 } }]);
+
+  const receipt = await ownerAgent.get(`${adminOrder}/purchase-receipt`).expect(200).expect("Content-Type", /application\/pdf/);
+  assert.match(receipt.headers["content-disposition"], /comprobante-compra-\d+\.pdf/);
+  assert.equal((await PDFDocument.load(receipt.body)).getTitle(), `Comprobante de compra #${order.number}`);
+  await otherAgent.get(`${adminOrder}/purchase-receipt`).expect(404);
+  await otherAgent.post(`${adminOrder}/purchase-receipt/share`).expect(404);
+  const share = await ownerAgent.post(`${adminOrder}/purchase-receipt/share`).expect(201);
+  const chat = new URL(share.body.whatsappUrl);
+  assert.equal(chat.hostname, "wa.me");
+  assert.equal(chat.pathname, "/5493804000010");
+  const sharedPdf = new URL(chat.searchParams.get("text")!.split("Descargar PDF: ")[1]!);
+  await request(app).get(sharedPdf.pathname.replace(slug, otherSlug) + sharedPdf.search).expect(404);
+  await request(app).get(sharedPdf.pathname).expect(404);
+  await request(app).get(sharedPdf.pathname + sharedPdf.search).expect(200).expect("Cache-Control", "private, no-store");
+  await database.purchaseReceiptShare.updateMany({ where: { orderId: order.id }, data: { expiresAt: new Date(0) } });
+  await request(app).get(sharedPdf.pathname + sharedPdf.search).expect(404);
+  await processPendingNotifications();
+  assert.equal((await database.notificationLog.findFirstOrThrow({ where: { orderId: order.id, event: "ORDER_PAID" } })).status, "SENT");
+});
+
+test("una venta de local entra una sola vez en el historial y se puede descargar sin teléfono", async () => {
+  const sales = "/api/admin/management/sales";
+  const input = {
+    operationId: randomUUID(),
+    items: [{ productId, quantity: 1 }],
+    paymentMethod: "OTHER",
+    customer: { name: "Compra presencial", email: "presencial@checkout.test" },
+  };
+  const local = await ownerAgent.post(sales).send(input).expect(201);
+  const repeated = await ownerAgent.post(sales).send(input).expect(201);
+  const id = local.body.sale.id;
+  assert.equal(repeated.body.sale.id, id);
+  assert.equal(await database.notificationLog.count({ where: { orderId: id, event: "ORDER_PAID" } }), 1);
+  const history = (channel: string) => ownerAgent.get(`/api/admin/management/overview?channel=${channel}`).expect(200);
+  const all = await history("ALL");
+  const channelRows: Array<{ channel: string }> = all.body.today.channelBreakdown;
+  assert.ok(channelRows.some(({ channel }) => channel === "ONLINE"));
+  assert.ok(channelRows.some(({ channel }) => channel === "LOCAL"));
+  assert.deepEqual((await history("LOCAL")).body.recentSales.map((sale: { id: string }) => sale.id), [id]);
+  assert.ok((await history("ONLINE")).body.recentSales.every((sale: { channel: string }) => sale.channel === "ONLINE"));
+  await ownerAgent.get(`/api/admin/orders/${id}/purchase-receipt`).expect(200);
+  await ownerAgent.post(`/api/admin/orders/${id}/purchase-receipt/share`).expect(422);
+  await ownerAgent.post(`${sales}/${id}/cancel`).expect(200);
+  assert.equal((await history("LOCAL")).body.recentSales[0].status, "CANCELLED");
+  assert.ok(!(await history("ALL")).body.today.channelBreakdown.some(({ channel }: { channel: string }) => channel === "LOCAL"));
+  await ownerAgent.get(`/api/admin/orders/${id}/purchase-receipt`).expect(404);
 });
 
 test("el comprador puede retomar Mercado Pago o cancelar para elegir otro medio", async () => {

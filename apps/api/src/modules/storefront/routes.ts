@@ -40,6 +40,7 @@ import { requireCustomerSession } from "../../services/customer-auth.js";
 import { calculateShippingQuotes } from "../../services/shipping-quotes.js";
 import { applyPaymentPricing } from "../../services/payment-pricing.js";
 import { productInStock } from "../../services/stock-alerts.js";
+import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt } from "../../services/purchase-receipts.js";
 
 export const storefrontRouter = Router();
 
@@ -166,6 +167,7 @@ const checkoutLimiter = rateLimit({
   message: { error: "RATE_LIMITED", message: "Demasiados intentos de compra. Esperá unos minutos y volvé a intentar." },
 });
 const stockAlertLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: "draft-8", legacyHeaders: false });
+const purchaseReceiptLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: "draft-8", legacyHeaders: false });
 const shippingQuoteLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 120,
@@ -573,6 +575,21 @@ storefrontRouter.get("/:slug/products/:productSlug/metadata", async (request, re
   if (!product) throw new HttpError(404, "Producto no encontrado");
   response.setHeader("Cache-Control", "public, max-age=60, s-maxage=300, stale-while-revalidate=600");
   response.json({ product: { name: product.name, description: product.description, images: product.images }, store: product.tenant });
+});
+
+storefrontRouter.get("/:slug/purchase-receipt", purchaseReceiptLimiter, async (request, response) => {
+  const slug = tenantSlug.parse(request.params.slug);
+  const token = request.query.token;
+  if (typeof token !== "string" || !/^[\w-]{43}$/.test(token)) throw new HttpError(404, "El enlace del comprobante no está disponible");
+  const share = await database.purchaseReceiptShare.findFirst({
+    where: {
+      tokenHash: hashOpaqueToken(token), expiresAt: { gt: new Date() },
+      order: { ...paidSale, tenant: { slug, status: "ACTIVE" } },
+    },
+    select: { order: { select: purchaseReceiptSelection } },
+  });
+  if (!share) throw new HttpError(404, "El enlace del comprobante no está disponible o venció");
+  await sendPurchaseReceipt(response, share.order);
 });
 
 storefrontRouter.get(

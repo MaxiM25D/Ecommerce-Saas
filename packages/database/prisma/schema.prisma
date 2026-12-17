@@ -670,6 +670,7 @@ model Order {
   localSaleKey                  String?              @unique
   status                        OrderStatus          @default(PENDING)
   paymentStatus                 PaymentStatus        @default(PENDING)
+  paidAt                        DateTime?
   paymentMethod                 PaymentMethod        @default(BANK_TRANSFER)
   stockStatus                   StockStatus          @default(RESERVED)
   stockExpiresAt                DateTime?
@@ -715,6 +716,7 @@ model Order {
   items                         OrderItem[]
   paymentAttempts               PaymentAttempt[]
   paymentReceipt                PaymentReceipt?
+  purchaseReceiptShares         PurchaseReceiptShare[]
   shipment                      Shipment?
   notificationLogs              NotificationLog[]
   statusHistory                 OrderStatusHistory[]
@@ -729,7 +731,17 @@ model Order {
   @@index([tenantId, stockStatus, stockExpiresAt])
   @@index([tenantId, customerId])
   @@index([tenantId, channel, createdAt])
+  @@index([tenantId, paidAt])
   @@index([soldByUserId])
+}
+
+model PurchaseReceiptShare {
+  tokenHash String   @id
+  orderId   String
+  expiresAt DateTime
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, expiresAt])
 }
 
 model StockMovement {

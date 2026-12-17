@@ -6,6 +6,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { ApiError, apiAbsoluteUrl, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
 import { OrderItemImage } from "./order-item-image";
+import { PurchaseReceiptActions } from "./purchase-receipt-actions";
 import type { OrderDetail, OrderSummary, Role } from "./types";
 import { EmptyState, Field, Tip, panelStyles as styles } from "./guided-panel";
 
@@ -303,6 +304,9 @@ export function OrdersView({ role }: { role: Role }) {
                 {selected.shippingInCents > 0 && <div className="flex justify-between"><span className="text-stone-500">Envío</span><span>{money(selected.shippingInCents, selected.currency)}</span></div>}
                 <div className="flex justify-between border-t border-stone-100 pt-2 font-bold"><span>Total</span><span>{money(selected.totalInCents, selected.currency)}</span></div>
               </div>
+            </Section>
+            <Section title="Comprobante de compra">
+              <PurchaseReceiptActions key={selected.id} order={selected} />
             </Section>
             {selected.paymentReceipt && (
               <Section title="Comprobante de transferencia">

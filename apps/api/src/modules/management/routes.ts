@@ -1,3 +1,4 @@
+import type { OrderWhereInput } from "@infinityshop/database";
 import { Router } from "express";
 import { z } from "zod";
 
@@ -6,6 +7,8 @@ import { HttpError } from "../../errors.js";
 import { getAuthContext, requireRoles, requireSession } from "../auth/session.js";
 import { requireWritableSubscription } from "../saas/limits.js";
 import { applyPaymentPricing } from "../../services/payment-pricing.js";
+import { paidSale } from "../../services/purchase-receipts.js";
+import { dispatchTenantNotification } from "../../services/notifications.js";
 
 const idSchema = z.string().trim().min(1).max(100);
 const saleSchema = z.object({
@@ -39,6 +42,11 @@ const dateRangeSchema = z.object({
   from: z.coerce.date(),
   to: z.coerce.date(),
 });
+const salesHistoryQuerySchema = z.object({
+  channel: z.enum(["ALL", "ONLINE", "LOCAL"]).default("ALL"),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+});
+const salesPageSize = 12;
 
 const catalogQuerySchema = z.object({
   search: z.string().trim().max(80).catch(""),
@@ -178,21 +186,30 @@ managementRouter.get("/overview", async (request, response) => {
   const from = range.success ? range.data.from : fallbackFrom;
   const to = range.success ? range.data.to : fallbackTo;
   if (from >= to) throw new HttpError(400, "El rango de fechas no es válido");
+  const { channel, page } = salesHistoryQuerySchema.parse(request.query);
 
-  const saleWhere = {
+  const saleWhere: OrderWhereInput = {
     tenantId: tenant.id,
-    channel: "LOCAL" as const,
-    status: { not: "CANCELLED" as const },
-    paymentStatus: "APPROVED" as const,
-    createdAt: { gte: from, lt: to },
+    ...paidSale,
+    paidAt: { gte: from, lt: to },
   };
-  const [summary, paymentBreakdown, recentSales, recentMovements, lowStock, settings] = await Promise.all([
+  const historyWhere: OrderWhereInput = {
+    tenantId: tenant.id,
+    paidAt: { not: null },
+    ...(channel !== "ALL" ? { channel } : {}),
+  };
+  const [summary, paymentBreakdown, channelBreakdown, recentSales, salesTotal, recentMovements, lowStock, settings] = await Promise.all([
     database.order.aggregate({ where: saleWhere, _count: true, _sum: { totalInCents: true } }),
     database.order.groupBy({ by: ["paymentMethod"], where: saleWhere, _count: true, _sum: { totalInCents: true } }),
+    database.order.groupBy({ by: ["channel", "paymentMethod"], where: saleWhere, _count: true, _sum: { totalInCents: true } }),
     database.order.findMany({
-      where: { tenantId: tenant.id, channel: "LOCAL" }, orderBy: { createdAt: "desc" }, take: 12,
-      select: { id: true, number: true, customerName: true, totalInCents: true, paymentMethod: true, status: true, createdAt: true, _count: { select: { items: true } } },
+      where: historyWhere,
+      orderBy: [{ paidAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * salesPageSize,
+      take: salesPageSize,
+      select: { id: true, number: true, channel: true, customerName: true, totalInCents: true, currency: true, paymentMethod: true, paymentStatus: true, status: true, stockStatus: true, createdAt: true, paidAt: true, _count: { select: { items: true } } },
     }),
+    database.order.count({ where: historyWhere }),
     database.stockMovement.findMany({
       where: { tenantId: tenant.id }, orderBy: { createdAt: "desc" }, take: 15,
       include: { product: { select: { name: true, sku: true } }, variant: { select: { name: true, sku: true } }, changedBy: { select: { firstName: true, lastName: true } } },
@@ -203,8 +220,9 @@ managementRouter.get("/overview", async (request, response) => {
 
   response.json({
     store: { name: tenant.name, currency: settings?.currency ?? "ARS", logoUrl: settings?.logoUrl ?? null },
-    today: { sales: summary._count, revenueInCents: summary._sum.totalInCents ?? 0, paymentBreakdown },
+    today: { sales: summary._count, revenueInCents: summary._sum.totalInCents ?? 0, paymentBreakdown, channelBreakdown },
     recentSales,
+    salesPagination: { page, total: salesTotal, totalPages: Math.max(1, Math.ceil(salesTotal / salesPageSize)) },
     recentMovements,
     lowStock,
   });
@@ -291,7 +309,7 @@ managementRouter.post("/sales", async (request, response) => {
     const created = await transaction.order.create({
       data: {
         tenantId: auth.tenant.id, customerId, number: (last?.number ?? 0) + 1, channel: "LOCAL", soldByUserId: auth.user.id, localSaleKey: input.operationId ?? null,
-        status: "DELIVERED", paymentStatus: "APPROVED", paymentMethod: input.paymentMethod, stockStatus: "COMMITTED",
+        status: "DELIVERED", paymentStatus: "APPROVED", paidAt: new Date(), paymentMethod: input.paymentMethod, stockStatus: "COMMITTED",
         customerName, customerEmail: input.customer?.email?.toLowerCase() ?? "", customerPhone: input.customer?.phone || null,
         notes: input.notes || null, currency: pricingSettings.currency, subtotalInCents, discountInCents, paymentDiscountInCents,
         paymentPricingSnapshot: { method: input.paymentMethod, lines: pricedLines.map((line) => ({ productId: line.product.id, variantId: line.variant?.id ?? null, source: line.pricingSource, listUnitPriceInCents: line.listUnitPriceInCents, unitPriceInCents: line.unitPriceInCents })) },
@@ -319,6 +337,16 @@ managementRouter.post("/sales", async (request, response) => {
         changedByUserId: auth.user.id, type: "LOCAL_SALE", quantityDelta: -line.quantity, stockAfter: changed.stock,
         note: `Venta local #${created.number}`,
       } });
+    }
+    if (created.customerEmail) {
+      await dispatchTenantNotification({
+        tenantId: auth.tenant.id,
+        orderId: created.id,
+        event: "ORDER_PAID",
+        recipient: created.customerEmail,
+        actionUrl: `/tienda/${auth.tenant.slug}`,
+        defaultMessage: `Registramos el pago de tu compra #${created.number}. Gracias por comprar en ${auth.tenant.name}.`,
+      }, transaction);
     }
     return created;
   });
@@ -377,11 +405,11 @@ managementRouter.post("/stock-adjustments", canManageInventory, async (request, 
 async function saleReceipt(tenantId: string, orderId: string) {
   const [sale, tenant] = await Promise.all([
     database.order.findFirst({
-      where: { id: orderId, tenantId, channel: "LOCAL" },
+      where: { id: orderId, tenantId, OR: [{ channel: "LOCAL" }, { paidAt: { not: null } }] },
       include: { items: true, soldBy: { select: { firstName: true, lastName: true } } },
     }),
     database.tenant.findUnique({ where: { id: tenantId }, include: { settings: { select: { logoUrl: true, contactEmail: true, whatsapp: true } } } }),
   ]);
-  if (!sale || !tenant) throw new HttpError(404, "No encontramos la venta local");
+  if (!sale || !tenant) throw new HttpError(404, "No encontramos la venta");
   return { sale, store: { name: tenant.name, ...tenant.settings } };
 }

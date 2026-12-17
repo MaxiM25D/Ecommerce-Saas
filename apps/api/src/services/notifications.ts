@@ -3,6 +3,8 @@ import type { NotificationEvent, PaymentMethod } from "@infinityshop/database";
 import { environment } from "../config.js";
 import { database } from "../database.js";
 import { sendStoreNotification } from "./mail.js";
+import { formatNotificationTotal } from "./notification-format.js";
+import { paidSale, purchaseReceiptFilename, purchaseReceiptPdf, purchaseReceiptSelection } from "./purchase-receipts.js";
 
 const defaults: Record<NotificationEvent, { subject: (store: string) => string; message: string }> = {
   ORDER_CREATED: { subject: (store) => `Recibimos tu pedido en ${store}`, message: "Tu pedido fue creado correctamente. Te avisaremos cuando cambie su estado." },
@@ -15,13 +17,6 @@ const defaults: Record<NotificationEvent, { subject: (store: string) => string; 
 };
 
 type NotificationDatabase = Pick<typeof database, "tenant" | "notificationLog">;
-
-export function formatNotificationTotal(totalInCents: number, currency: string): string {
-  const amount = totalInCents / 100;
-  return /^[A-Z]{3}$/.test(currency)
-    ? new Intl.NumberFormat("es-AR", { style: "currency", currency }).format(amount)
-    : `${amount.toLocaleString("es-AR")} ${currency}`;
-}
 
 export async function dispatchTenantNotification(input: {
   tenantId: string;
@@ -126,6 +121,11 @@ export async function processPendingNotifications(batchSize = 20): Promise<{ sen
     if (claimed.count !== 1) continue;
     const attempt = notification.attempts + 1;
     try {
+      const receipt = notification.event === "ORDER_PAID" && notification.orderId
+        ? await database.order.findFirst({
+          where: { id: notification.orderId, tenantId: notification.tenantId, ...paidSale },
+          select: purchaseReceiptSelection,
+        }) : null;
       await sendStoreNotification({
         storeName: notification.tenant.name,
         fromName: notification.tenant.settings?.emailFromName,
@@ -135,6 +135,7 @@ export async function processPendingNotifications(batchSize = 20): Promise<{ sen
         actionUrl: notification.actionUrl,
         actionLabel: notification.event === "MERCHANT_ORDER_CREATED" ? "Ver pedidos en el panel"
           : notification.event === "PRODUCT_BACK_IN_STOCK" ? "Ver producto" : undefined,
+        ...(receipt ? { attachments: [{ filename: purchaseReceiptFilename(receipt.number), content: await purchaseReceiptPdf(receipt) }] } : {}),
       });
       await database.notificationLog.update({ where: { id: notification.id }, data: { status: "SENT", sentAt: new Date(), lockedAt: null, error: null, actionUrl: "" } });
       sent += 1;

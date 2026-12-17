@@ -7,7 +7,9 @@ import { environment } from "../../config.js";
 import { database } from "../../database.js";
 import { HttpError } from "../../errors.js";
 import { getBillingOverview } from "../../services/saas-billing.js";
-import { dispatchTenantNotification, formatNotificationTotal } from "../../services/notifications.js";
+import { dispatchTenantNotification } from "../../services/notifications.js";
+import { formatNotificationTotal } from "../../services/notification-format.js";
+import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt, whatsappRecipient } from "../../services/purchase-receipts.js";
 import { hashOpaqueToken } from "../../services/secret-vault.js";
 import {
   getAuthContext,
@@ -861,11 +863,15 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
       : input.paymentStatus === "APPROVED" && current.status === "PENDING"
         ? "CONFIRMED"
         : input.status;
+    if (paymentBecameApproved && (current.status === "CANCELLED" || nextStatus === "CANCELLED" || current.stockStatus === "RELEASED")) {
+      throw new HttpError(409, "El pedido cancelado ya no se puede cobrar");
+    }
     const pickupBecameReady = nextStatus === "READY_FOR_PICKUP" && current.status !== "READY_FOR_PICKUP";
     const data = {
       ...input,
       ...(nextStatus ? { status: nextStatus } : {}),
       ...(cashPickupCancelled ? { paymentStatus: "CANCELLED" as const } : {}),
+      ...(paymentBecameApproved && !current.paidAt ? { paidAt: new Date() } : {}),
       ...(input.paymentStatus === "APPROVED" || cashPickupAccepted
         ? { stockStatus: "COMMITTED" as const, stockExpiresAt: null }
         : {}),
@@ -910,12 +916,12 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
       });
     }
     const storeUrl = `/tienda/${tenant.slug}`;
-    if (paymentBecameApproved) {
+    if (paymentBecameApproved && !current.paidAt && updated.customerEmail) {
       await dispatchTenantNotification({
         tenantId: tenant.id,
         event: "ORDER_PAID",
         recipient: updated.customerEmail,
-        actionUrl: cashPickup ? storeUrl : `${storeUrl}/pedido/${updated.id}`,
+        actionUrl: storeUrl,
         orderId: id,
         ...(cashPickup ? { defaultMessage: `Registramos el pago en efectivo y el retiro del pedido #${updated.number}.` } : {}),
       }, transaction);
@@ -973,6 +979,45 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
   });
 
   response.json({ order });
+});
+
+adminRouter.get("/orders/:id/purchase-receipt", async (request, response) => {
+  const { tenant } = getAuthContext(request);
+  const id = resourceIdSchema.parse(request.params.id);
+  const receipt = await database.order.findFirst({
+    where: { id, tenantId: tenant.id, ...paidSale },
+    select: purchaseReceiptSelection,
+  });
+  if (!receipt) throw new HttpError(404, "El comprobante está disponible cuando se confirma el cobro");
+  await sendPurchaseReceipt(response, receipt);
+});
+
+adminRouter.post("/orders/:id/purchase-receipt/share", async (request, response) => {
+  const { tenant } = getAuthContext(request);
+  const id = resourceIdSchema.parse(request.params.id);
+  const order = await database.order.findFirst({
+    where: { id, tenantId: tenant.id, ...paidSale },
+    select: { number: true, customerPhone: true },
+  });
+  if (!order) throw new HttpError(404, "El comprobante está disponible cuando se confirma el cobro");
+  if (!order.customerPhone?.trim()) throw new HttpError(422, "El cliente no informó un número de teléfono");
+  const phone = whatsappRecipient(order.customerPhone);
+  if (!phone) throw new HttpError(422, "El teléfono del pedido necesita un número con código de área o país");
+  const token = randomBytes(32).toString("base64url");
+  const now = new Date();
+  await database.$transaction([
+    database.purchaseReceiptShare.deleteMany({ where: { orderId: id, expiresAt: { lte: now } } }),
+    database.purchaseReceiptShare.create({ data: {
+      orderId: id, tokenHash: hashOpaqueToken(token), expiresAt: expiresInHours(30 * 24),
+    } }),
+  ]);
+
+  const receiptUrl = new URL(`/api/storefront/${tenant.slug}/purchase-receipt`, environment.WEB_URL);
+  receiptUrl.searchParams.set("token", token);
+  const whatsappUrl = new URL(`https://wa.me/${phone}`);
+  whatsappUrl.searchParams.set("text", `Hola, te enviamos el comprobante de la compra #${order.number} en ${tenant.name}.\n\nDescargar PDF: ${receiptUrl}`);
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(201).json({ whatsappUrl: whatsappUrl.toString() });
 });
 
 adminRouter.get("/orders/:id/receipt", canManage, async (request, response) => {
