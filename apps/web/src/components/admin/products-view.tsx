@@ -506,7 +506,15 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       )}
 
       {showCategories && (
-        <CategoryManagementDialog onClose={() => setShowCategories(false)} onUpdated={(updated) => { setCategories(updated); void loadProducts(); }} role={role} />
+        <CategoryManagementDialog onClose={() => setShowCategories(false)} onUpdated={(updated) => {
+          setCategories(updated);
+          if (categoryFilter !== "ALL" && categoryFilter !== "NONE" && !updated.some(({ id }) => id === categoryFilter)) {
+            setCategoryFilter("ALL");
+            setPage(1);
+          } else {
+            void loadProducts();
+          }
+        }} role={role} />
       )}
 
       {showImport && (

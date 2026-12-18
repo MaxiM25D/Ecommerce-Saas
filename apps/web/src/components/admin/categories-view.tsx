@@ -9,6 +9,15 @@ import { categorySlug } from "./category-options";
 import type { Category, Role } from "./types";
 import { EmptyState, Field, GuideLink, panelStyles as styles } from "./guided-panel";
 
+function removalReason(category: Category) {
+  const hasChildren = Boolean(category._count?.children);
+  const hasProducts = Boolean(category._count?.products);
+  if (hasChildren && hasProducts) return "Mové las subcategorías y reasigná los productos primero.";
+  if (hasChildren) return "Mové o eliminá las subcategorías primero.";
+  if (hasProducts) return "Reasigná los productos antes de eliminarla.";
+  return "";
+}
+
 export function CategoryManagementDialog({ onClose, onUpdated, role }: {
   onClose: () => void;
   onUpdated: (categories: Category[]) => void;
@@ -46,6 +55,7 @@ export function CategoriesView({ onOpenProducts, role, compact = false, onUpdate
   const [categories, setCategories] = useState<Category[]>([]);
   const [editing, setEditing] = useState<Category | null>(null);
   const [error, setError] = useState("");
+  const [removalError, setRemovalError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -97,14 +107,27 @@ export function CategoriesView({ onOpenProducts, role, compact = false, onUpdate
     }
   }
 
-  async function remove(category: Category) {
-    if (!(await confirmAction({ title: `¿Eliminar “${category.name}”?`, description: "Esta categoría dejará de estar disponible.", confirmLabel: "Eliminar categoría", tone: "danger" }))) return;
-    setError("");
+  async function remove(category: Category, trigger: HTMLButtonElement) {
+    setBusy(true);
+    onSaving?.(true);
+    setRemovalError("");
     try {
+      const confirmed = await confirmAction({
+        title: `¿Eliminar “${category.name}”?`,
+        description: "Se quitará de la jerarquía del catálogo.",
+        confirmLabel: category.parentId ? "Eliminar subcategoría" : "Eliminar categoría",
+        tone: "danger",
+        target: trigger.closest("dialog") ?? undefined,
+      });
+      if (!confirmed) return;
       await apiRequest(`/admin/categories/${category.id}`, { method: "DELETE" });
+      setEditing((current) => current?.id === category.id ? null : current);
       await load();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "No se pudo eliminar");
+      setRemovalError(caught instanceof ApiError ? caught.message : "No se pudo eliminar la categoría.");
+    } finally {
+      setBusy(false);
+      onSaving?.(false);
     }
   }
 
@@ -117,27 +140,41 @@ export function CategoriesView({ onOpenProducts, role, compact = false, onUpdate
           <div><h3 className="font-semibold">{compact ? "Categorías y subcategorías" : "Categorías creadas"}</h3>{!compact && <p className="mt-1 text-xs text-[#807384]">{categories.length} categoría{categories.length === 1 ? "" : "s"} · {categories.reduce((total, category) => total + (category._count?.products ?? 0), 0)} productos organizados</p>}</div>
           {!compact && <span className="rounded-xl bg-[#f5eff8] p-2.5 text-[#6E3482]"><FolderOpen aria-hidden="true" size={19} /></span>}
         </div>
+        {removalError && <p className="border-b border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{removalError}</p>}
         {loading ? <p className="px-4 py-5 text-sm text-[#807384]" role="status">Cargando categorías…</p> : categories.length === 0 ? (
           <div className="p-4"><EmptyState title="Todavía no hay categorías">Creá la primera desde el formulario.{onOpenProducts && <> Después asignala desde <GuideLink onClick={onOpenProducts}>Productos</GuideLink>.</>}</EmptyState></div>
         ) : (
           <div className="divide-y divide-stone-100">
-            {ordered.map((category) => (
-              <article className={compact ? `flex items-center justify-between gap-2 px-4 py-2.5 ${category.parentId ? "pl-7" : ""}` : `flex flex-col justify-between gap-4 px-6 py-4 sm:flex-row sm:items-center ${category.parentId ? "bg-stone-50/60 pl-10 sm:pl-14" : ""}`} key={category.id}>
-                <div className={`flex min-w-0 items-center ${compact ? "gap-2" : "gap-4"}`}>
-                  {compact ? (category.parentId ? <CornerDownRight aria-hidden="true" className="shrink-0 text-[#918495]" size={15} /> : <FolderOpen aria-hidden="true" className="shrink-0 text-[#6E3482]" size={16} />) : <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#f5eff8] font-semibold text-[#6E3482]">{category.name[0]}</span>}
-                  <div className="min-w-0">
-                    <p className={compact ? `break-words text-sm ${category.parentId ? "" : "font-semibold"}` : "truncate font-semibold"}>{!compact && category.parentId && <span aria-hidden="true" className="mr-2 text-stone-400">↳</span>}{category.name}</p>
-                    {!compact && <p className="mt-0.5 text-xs text-[#807384]">/categoria/{category.slug} · {category._count?.products ?? 0} producto{(category._count?.products ?? 0) === 1 ? "" : "s"}</p>}
+            {ordered.map((category) => {
+              const reason = canManage ? removalReason(category) : "";
+              return (
+                <article className={compact ? `flex items-center justify-between gap-2 px-4 py-2.5 ${category.parentId ? "pl-7" : ""}` : `flex flex-col justify-between gap-4 px-6 py-4 sm:flex-row sm:items-center ${category.parentId ? "bg-stone-50/60 pl-10 sm:pl-14" : ""}`} key={category.id}>
+                  <div className={`flex min-w-0 items-center ${compact ? "gap-2" : "gap-4"}`}>
+                    {compact ? (category.parentId ? <CornerDownRight aria-hidden="true" className="shrink-0 text-[#918495]" size={15} /> : <FolderOpen aria-hidden="true" className="shrink-0 text-[#6E3482]" size={16} />) : <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#f5eff8] font-semibold text-[#6E3482]">{category.name[0]}</span>}
+                    <div className="min-w-0">
+                      <p className={compact ? `break-words text-sm ${category.parentId ? "" : "font-semibold"}` : "truncate font-semibold"}>{!compact && category.parentId && <span aria-hidden="true" className="mr-2 text-stone-400">↳</span>}{category.name}</p>
+                      {!compact && <p className="mt-0.5 text-xs text-[#807384]">/categoria/{category.slug} · {category._count?.products ?? 0} producto{(category._count?.products ?? 0) === 1 ? "" : "s"}</p>}
+                      {reason && <p className="mt-0.5 text-xs text-[#807384]">{reason}</p>}
+                    </div>
                   </div>
-                </div>
-                {canManage && (
-                  <div className="flex gap-2">
-                    <button aria-label={`Editar ${category.name}`} className="inline-flex items-center gap-1.5 rounded-lg border border-[#e6dfe8] px-3 py-2 text-xs font-semibold text-[#6E3482] hover:bg-[#fdfafe] disabled:opacity-40" disabled={busy} onClick={() => { setEditing(category); setError(""); requestAnimationFrame(() => nameInput.current?.focus()); }} type="button"><Pencil aria-hidden="true" size={13} /> Editar</button>
-                    {!compact && <button className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40" disabled={Boolean(category._count?.products || category._count?.children)} aria-label={`Eliminar ${category.name}`} onClick={() => remove(category)} type="button"><Trash2 size={13} /> Eliminar</button>}
-                  </div>
-                )}
-              </article>
-            ))}
+                  {canManage && (
+                    <div className="flex shrink-0 gap-1 sm:gap-2">
+                      <button aria-label={`Editar ${category.name}`} className="inline-flex items-center gap-1.5 rounded-lg border border-[#e6dfe8] px-3 py-2 text-xs font-semibold text-[#6E3482] hover:bg-[#fdfafe] disabled:opacity-40" disabled={busy} onClick={() => { setEditing(category); setError(""); requestAnimationFrame(() => nameInput.current?.focus()); }} type="button"><Pencil aria-hidden="true" size={13} /> Editar</button>
+                      <button
+                        aria-label={`Eliminar ${category.name}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
+                        disabled={busy || Boolean(reason)}
+                        onClick={(event) => void remove(category, event.currentTarget)}
+                        title={reason || "Eliminar"}
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" size={14} /> Eliminar
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

@@ -6,6 +6,7 @@ type ConfirmActionOptions = {
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: "primary" | "danger";
+  target?: HTMLElement;
 };
 
 export async function confirmAction({
@@ -14,10 +15,12 @@ export async function confirmAction({
   confirmLabel = "Confirmar",
   cancelLabel = "Cancelar",
   tone = "primary",
+  target,
 }: ConfirmActionOptions) {
   const result = await Swal.fire({
-    title,
+    titleText: title,
     text: description,
+    ...(target ? { target } : {}),
     showCancelButton: true,
     confirmButtonText: confirmLabel,
     cancelButtonText: cancelLabel,
