@@ -11,6 +11,7 @@ import { dispatchTenantNotification } from "../../services/notifications.js";
 import { formatNotificationTotal } from "../../services/notification-format.js";
 import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt, whatsappRecipient } from "../../services/purchase-receipts.js";
 import { hashOpaqueToken } from "../../services/secret-vault.js";
+import { nextCategorySku } from "../../services/product-skus.js";
 import {
   getAuthContext,
   requireRoles,
@@ -25,7 +26,7 @@ import { assertPlanFeature } from "../saas/features.js";
 import {
   addMemberSchema,
   createCategorySchema,
-  createProductSchema,
+  createProductRequestSchema,
   customerListQuerySchema,
   dispatchOrderSchema,
   productImportModeSchema,
@@ -161,7 +162,7 @@ adminRouter.get("/categories", async (request, response) => {
 
 type CatalogTransaction = Parameters<Parameters<typeof database.$transaction>[0]>[0];
 
-function mutateCategories<T>(tenantId: string, action: (transaction: CatalogTransaction) => Promise<T>) {
+function withCatalogLock<T>(tenantId: string, action: (transaction: CatalogTransaction) => Promise<T>) {
   return database.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${tenantId} FOR UPDATE`;
     return action(transaction);
@@ -183,7 +184,7 @@ adminRouter.post("/categories", canManage, async (request, response) => {
   const input = createCategorySchema.parse(request.body);
 
   try {
-    const category = await mutateCategories(tenant.id, async (transaction) => {
+    const category = await withCatalogLock(tenant.id, async (transaction) => {
       if (input.parentId) await validateParent(transaction, tenant.id, input.parentId);
       return transaction.category.create({ data: { ...input, tenantId: tenant.id } });
     });
@@ -201,7 +202,7 @@ adminRouter.patch("/categories/:id", canManage, async (request, response) => {
   const id = resourceIdSchema.parse(request.params.id);
   const input = updateCategorySchema.parse(request.body);
   try {
-    const category = await mutateCategories(tenant.id, async (transaction) => {
+    const category = await withCatalogLock(tenant.id, async (transaction) => {
       const existing = await transaction.category.findUnique({
         where: { tenantId_id: { tenantId: tenant.id, id } },
         include: { _count: { select: { children: true } } },
@@ -226,7 +227,7 @@ adminRouter.delete("/categories/:id", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
   try {
-    await mutateCategories(tenant.id, async (transaction) => {
+  await withCatalogLock(tenant.id, async (transaction) => {
       const existing = await transaction.category.findUnique({
         where: { tenantId_id: { tenantId: tenant.id, id } },
         include: { _count: { select: { children: true, products: true } } },
@@ -314,7 +315,9 @@ adminRouter.get("/products/sku-suggestions", canManage, async (request, response
     })) nextSku = candidate;
   }
   response.set("Cache-Control", "private, no-store");
-  response.json({ recent, nextSku, inUse: Boolean(existing && existing.id !== productId) });
+  const category = !sku && !productId ? await findProductCategory(database, tenant.id, categoryId) : null;
+  const automaticSku = category ? (await nextCategorySku(database, tenant.id, category)).sku : null;
+  response.json({ recent, nextSku, automaticSku, inUse: Boolean(existing && existing.id !== productId) });
 });
 
 adminRouter.post("/products/import/preview", canManage, productImportUpload.single("file"), async (request, response) => {
@@ -374,16 +377,19 @@ adminRouter.post(
   },
 );
 
-async function ensureCategoryBelongsToTenant(
+async function findProductCategory(
+  client: Pick<typeof database, "category">,
   tenantId: string,
   categoryId: string | null | undefined,
-): Promise<void> {
-  if (!categoryId) return;
-  const category = await database.category.findFirst({
-    where: { id: categoryId, tenantId },
+) {
+  if (!categoryId) return null;
+  const category = await client.category.findUnique({
+    where: { tenantId_id: { tenantId, id: categoryId } },
+    select: { id: true, name: true },
   });
   if (!category)
     throw new HttpError(400, "La categoría no pertenece a la tienda activa");
+  return category;
 }
 
 function assertSpecialPrices(input: {
@@ -399,13 +405,12 @@ function assertSpecialPrices(input: {
 
 adminRouter.post("/products", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
-  const input = createProductSchema.parse(request.body);
+  const input = createProductRequestSchema.parse(request.body);
   assertSpecialPrices(input);
-  await ensureCategoryBelongsToTenant(tenant.id, input.categoryId);
 
   try {
-    const product = await database.$transaction(async (transaction) => {
-      await transaction.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${tenant.id} FOR UPDATE`;
+    const product = await withCatalogLock(tenant.id, async (transaction) => {
+      const category = await findProductCategory(transaction, tenant.id, input.categoryId);
       const subscription = await transaction.subscription.findUnique({
         where: { tenantId: tenant.id },
         include: { plan: true },
@@ -422,9 +427,21 @@ adminRouter.post("/products", canManage, async (request, response) => {
           `Alcanzaste el límite de ${subscription.plan.maxProducts} productos del plan ${subscription.plan.name}`,
         );
       }
+      let sku = input.sku;
+      if (!sku) {
+        if (!category) throw new HttpError(400, "Elegí una categoría para generar el SKU");
+        const next = await nextCategorySku(transaction, tenant.id, category);
+        sku = next.sku;
+        await transaction.productSkuSequence.upsert({
+          where: { tenantId_prefix: { tenantId: tenant.id, prefix: next.prefix } },
+          create: { tenantId: tenant.id, prefix: next.prefix, lastNumber: next.lastNumber },
+          update: { lastNumber: next.lastNumber },
+        });
+      }
       return transaction.product.create({
         data: {
           ...input,
+          sku,
           categoryId: input.categoryId ?? null,
           tenantId: tenant.id,
         },
@@ -444,22 +461,23 @@ adminRouter.patch("/products/:id", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
   const input = updateProductSchema.parse(request.body);
-  const existing = await database.product.findFirst({
-    where: { id, tenantId: tenant.id },
-  });
-  if (!existing) throw new HttpError(404, "Producto no encontrado");
-  assertSpecialPrices({
-    priceInCents: input.priceInCents ?? existing.priceInCents,
-    bankTransferPriceInCents: input.bankTransferPriceInCents === undefined ? existing.bankTransferPriceInCents : input.bankTransferPriceInCents,
-    cashPriceInCents: input.cashPriceInCents === undefined ? existing.cashPriceInCents : input.cashPriceInCents,
-  });
-  await ensureCategoryBelongsToTenant(tenant.id, input.categoryId);
 
   try {
-    const product = await database.product.update({
-      where: { id },
-      data: input,
-      include: { category: { select: { id: true, name: true, slug: true } } },
+    const product = await withCatalogLock(tenant.id, async (transaction) => {
+      const where = { tenantId_id: { tenantId: tenant.id, id } };
+      const existing = await transaction.product.findUnique({ where });
+      if (!existing) throw new HttpError(404, "Producto no encontrado");
+      assertSpecialPrices({
+        priceInCents: input.priceInCents ?? existing.priceInCents,
+        bankTransferPriceInCents: input.bankTransferPriceInCents === undefined ? existing.bankTransferPriceInCents : input.bankTransferPriceInCents,
+        cashPriceInCents: input.cashPriceInCents === undefined ? existing.cashPriceInCents : input.cashPriceInCents,
+      });
+      await findProductCategory(transaction, tenant.id, input.categoryId);
+      return transaction.product.update({
+        where,
+        data: input,
+        include: { category: { select: { id: true, name: true, slug: true } } },
+      });
     });
     response.json({ product });
   } catch (error) {

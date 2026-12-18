@@ -376,6 +376,43 @@ test("las referencias de SKU muestran la serie de la tienda en orden de alta", a
   await staffAgent.get(route).expect(403);
 });
 
+test("el SKU por categoría se confirma al guardar y evita duplicados y reutilizaciones", async () => {
+  const categories = "/api/admin/categories";
+  const products = "/api/admin/products";
+  const { body: owner } = await ownerAgent.post(categories).send({ name: "Carteras", slug: "carteras" }).expect(201);
+  const { body: similar } = await ownerAgent.post(categories).send({ name: "Carritos", slug: "carritos" }).expect(201);
+  const { body: other } = await otherAgent.post(categories).send({ name: "Carteras", slug: "carteras" }).expect(201);
+  const { body: child } = await ownerAgent.post(categories).send({ name: "Áros finos", slug: "aros-finos", parentId: owner.category.id }).expect(201);
+  const item = { name: "Producto para serie", priceInCents: 1000, stock: 1 };
+  const sku = async (categoryId: string) => (await ownerAgent.get(`${products}/sku-suggestions`).query({ categoryId }).expect(200)).body.automaticSku;
+
+  await otherAgent.post(products).send({ ...item, categoryId: other.category.id, slug: "cartera-remota", sku: "CAR-80" }).expect(201);
+  await ownerAgent.get(`${products}/sku-suggestions`).query({ categoryId: other.category.id }).expect(400);
+  await ownerAgent.post(products).send({ ...item, categoryId: other.category.id, slug: "cartera-remota" }).expect(400);
+  await ownerAgent.post(products).send({ ...item, slug: "sin-sku-ni-categoria" }).expect(400);
+  assert.equal(await sku(owner.category.id), "CAR-1");
+  assert.equal(await sku(child.category.id), "ARO-1");
+
+  const created = await Promise.all(["cartera-uno", "cartera-dos"].map((slug) =>
+    ownerAgent.post(products).send({ ...item, categoryId: owner.category.id, slug }).expect(201)));
+  assert.deepEqual(created.map(({ body }) => body.product.sku).sort(), ["CAR-1", "CAR-2"]);
+  const removed = created.find(({ body }) => body.product.sku === "CAR-2")!;
+  await ownerAgent.delete(`${products}/${removed.body.product.id}`).expect(204);
+  assert.equal(await sku(owner.category.id), "CAR-3");
+  assert.equal(await sku(similar.category.id), "CAR-3");
+
+  const manual = await ownerAgent.post(products).send({ ...item, categoryId: owner.category.id, slug: "cartera-manual", sku: "PERSONAL-7" }).expect(201);
+  assert.equal(manual.body.product.sku, "PERSONAL-7");
+  await ownerAgent.post(products).send({ ...item, categoryId: similar.category.id, slug: "carrito-existente", sku: "CAR-9" }).expect(201);
+  assert.equal(await sku(owner.category.id), "CAR-10");
+
+  const renamed = await ownerAgent.patch(`${categories}/${owner.category.id}`).send({ name: "Remeras" }).expect(200);
+  assert.equal(renamed.body.category.slug, "carteras");
+  assert.equal(await sku(owner.category.id), "REM-3");
+  const ownerProducts = await ownerAgent.get(products).query({ category: owner.category.id }).expect(200);
+  assert.deepEqual(ownerProducts.body.products.map(({ sku }: { sku: string }) => sku).sort(), ["CAR-1", "PERSONAL-7"]);
+});
+
 test("las subcategorías se aíslan por tienda y sus productos aparecen en la categoría principal", async () => {
   const categories = "/api/admin/categories";
   const { body: root } = await ownerAgent.post(categories).send({ name: "Aros", slug: "aros" }).expect(201);

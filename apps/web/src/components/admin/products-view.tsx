@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileSpreadsheet, PackagePlus, Search, SlidersHorizontal, TriangleAlert, Upload, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileSpreadsheet, FolderOpen, PackagePlus, Search, SlidersHorizontal, TriangleAlert, Upload, X } from "lucide-react";
 import { nanoid } from "nanoid";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
@@ -9,11 +9,12 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
 import { findProductImageFrame, isProductImageFrame, type ProductImageFrame } from "@/lib/product-image-frame";
 import { CategoryOptions, categoryLabel } from "./category-options";
+import { CategoryManagementDialog } from "./categories-view";
 import type { Category, Product, Role } from "./types";
 import { EmptyState, Field as GuidedField, GuideLink, Tip, panelStyles as styles } from "./guided-panel";
 import { ProductCategoryField } from "./product-category-field";
 import { type ProductPhoto, ProductPhotoGallery } from "./product-photo-gallery";
-import { ProductSkuField } from "./product-sku-field";
+import { ProductSkuField, type SkuDraft } from "./product-sku-field";
 
 const money = new Intl.NumberFormat("es-AR", {
   style: "currency",
@@ -34,6 +35,7 @@ type ImportPreview = {
 };
 
 type ProductDraft = { fields: Record<string, string>; open: boolean; hadFiles: boolean; imageFrames?: ProductImageFrame[] };
+type DraftChanges = { categoryId?: string; photos?: ProductPhoto[]; needsFiles?: boolean; sku?: SkuDraft };
 
 function photosFromUrls(urls: string[], frames?: ProductImageFrame[]): ProductPhoto[] {
   return urls.map((url, index) => ({
@@ -73,6 +75,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
   const [summary, setSummary] = useState({ total: 0, active: 0, lowStock: 0, limit: 0 });
   const [editing, setEditing] = useState<Product | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [showCategories, setShowCategories] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -213,25 +216,31 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
     if (!product && draft) saveDraft({ ...draft, open: true });
   }
 
-  function formChanged(element: HTMLFormElement, categoryId?: string, nextPhotos = photos, needsFiles = missingFiles) {
+  function formChanged(element: HTMLFormElement, changes: DraftChanges = {}) {
     if (editing) {
       setEditingDirty(true);
       return;
     }
     const form = new FormData(element);
-    if (categoryId !== undefined) form.set("categoryId", categoryId);
+    if (changes.categoryId !== undefined) form.set("categoryId", changes.categoryId);
+    if (changes.sku) {
+      form.set("skuMode", changes.sku.mode);
+      form.set("sku", changes.sku.value);
+    }
+    if (form.get("skuMode") === "automatic") form.delete("sku");
     const fields = Object.fromEntries(Array.from(form).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    const nextPhotos = changes.photos ?? photos;
     const linkedPhotos = nextPhotos.filter(({ file }) => !file);
     fields.images = linkedPhotos.map(({ url }) => url).join("\n");
     const imageFrames = linkedPhotos.flatMap(({ frame, url }, index) => frame ? [{ ...frame, url, index }] : []);
-    saveDraft({ fields, imageFrames, open: true, hadFiles: nextPhotos.some(({ file }) => Boolean(file)) || needsFiles });
+    saveDraft({ fields, imageFrames, open: true, hadFiles: nextPhotos.some(({ file }) => Boolean(file)) || (changes.needsFiles ?? missingFiles) });
   }
 
   function updateGallery(nextPhotos: ProductPhoto[], form: HTMLFormElement) {
     const needsFiles = missingFiles && !nextPhotos.some(({ file }) => Boolean(file));
     setMissingFiles(needsFiles);
     replacePhotos(nextPhotos);
-    formChanged(form, undefined, nextPhotos, needsFiles);
+    formChanged(form, { photos: nextPhotos, needsFiles });
   }
 
   function addPhotoFiles(files: File[], form: HTMLFormElement) {
@@ -275,9 +284,10 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       const imageFrames = photos.flatMap(({ frame }, index) => frame ? [{ ...frame, url: urls[index]!, index }] : []);
       const name = String(form.get("name") ?? "");
       const rawSlug = String(form.get("slug") ?? "").trim();
+      const categoryId = String(form.get("categoryId") ?? "") || null;
       const body = {
-        categoryId: form.get("categoryId") || null,
-        sku: form.get("sku"),
+        categoryId,
+        sku: !editing && categoryId && form.get("skuMode") === "automatic" ? undefined : form.get("sku"),
         slug: rawSlug || createSlug(name),
         name,
         description: form.get("description") || null,
@@ -366,7 +376,11 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
           <h2 className="mt-2 text-2xl font-semibold tracking-tight">Tu catálogo, fácil de mantener</h2>
           <p className="mt-2 text-sm text-[#807384]">Buscá, filtrá y actualizá precio, stock, imágenes y visibilidad.</p>
         </div>
-        {canManage && <div className="flex flex-wrap gap-2"><button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={openImport} type="button"><FileSpreadsheet size={17} /> Importar archivo</button><button className={styles.button} onClick={() => openForm(null)} type="button"><PackagePlus size={17} /> {draft ? "Continuar borrador" : "Nuevo producto"}</button></div>}
+        {canManage && <div className="flex flex-wrap gap-2">
+          <button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={openImport} type="button"><FileSpreadsheet aria-hidden="true" size={17} /> Importar archivo</button>
+          <button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={() => setShowCategories(true)} type="button"><FolderOpen aria-hidden="true" size={17} /> Editar categorías</button>
+          <button className={styles.button} onClick={() => openForm(null)} type="button"><PackagePlus aria-hidden="true" size={17} /> {draft ? "Continuar borrador" : "Nuevo producto"}</button>
+        </div>}
       </div>
 
       {error && !showForm && <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
@@ -391,7 +405,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       {loading ? <div className="h-56 animate-pulse rounded-2xl bg-[#eee9ef]" /> : summary.total === 0 ? (
         <div className="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-24 text-center">
           <p className="text-lg font-semibold">Tu catálogo está vacío</p>
-          <p className="mt-2 text-sm text-stone-500">Podés elegir o crear una categoría al cargar tu primer producto, o <GuideLink onClick={onOpenCategories}>gestionar las categorías</GuideLink>.</p>
+          <p className="mt-2 text-sm text-stone-500">Podés elegir o crear una categoría al cargar tu primer producto, o <GuideLink onClick={() => canManage ? setShowCategories(true) : onOpenCategories()}>gestionar las categorías</GuideLink>.</p>
         </div>
       ) : products.length === 0 ? <EmptyState title="No encontramos coincidencias">Probá otra búsqueda o limpiá los filtros de categoría y visibilidad.</EmptyState> : (
         <div>
@@ -491,6 +505,10 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
         </div>
       )}
 
+      {showCategories && (
+        <CategoryManagementDialog onClose={() => setShowCategories(false)} onUpdated={(updated) => { setCategories(updated); void loadProducts(); }} role={role} />
+      )}
+
       {showImport && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="import-title">
           <button aria-label="Cerrar importación" className="absolute inset-0" onClick={() => !importBusy && setShowImport(false)} type="button" />
@@ -526,7 +544,7 @@ function ProductForm({ categories, draftFields, editing, error, busy, photos, mi
   photos: ProductPhoto[];
   missingFiles: boolean;
   onCategoryCreated: (category: Category) => void;
-  onChange: (form: HTMLFormElement, categoryId?: string) => void;
+  onChange: (form: HTMLFormElement, changes?: DraftChanges) => void;
   onAddFiles: (files: File[], form: HTMLFormElement) => void;
   onAddUrls: (urls: string[], form: HTMLFormElement) => void;
   onPhotosChange: (photos: ProductPhoto[], form: HTMLFormElement) => void;
@@ -546,16 +564,16 @@ function ProductForm({ categories, draftFields, editing, error, busy, photos, mi
     }} ref={formRef}>
       <fieldset className="min-w-0 space-y-7" disabled={busy}>
       <FormSection title="1. Información básica" help="Estos datos identifican el producto en el panel y en tu tienda.">
-      <div className="grid gap-5 sm:grid-cols-2">
-        <ProductField defaultValue={initialValue("name", editing?.name)} label="Nombre del producto" help="Es el título principal que verá tu cliente." example="Ejemplo: Cinturón Toro" name="name" placeholder="Cinturón Toro" />
-        <ProductSkuField categoryId={categoryId} defaultValue={initialValue("sku", editing?.sku)} productId={editing?.id} />
-      </div>
-      <ProductField defaultValue={initialValue("slug", editing?.slug)} label="Dirección del producto (opcional)" help="Es la parte final de la URL. Si la dejás vacía, se genera desde el nombre." example="Ejemplo: /producto/cinturon-toro" name="slug" placeholder="cinturon-toro" required={false} />
+      <ProductField defaultValue={initialValue("name", editing?.name)} label="Nombre del producto" help="Es el título principal que verá tu cliente." example="Ejemplo: Cinturón Toro" name="name" placeholder="Cinturón Toro" />
       <ProductCategoryField categories={categories} onChange={setCategoryId} onSaving={setCategorySaving} value={categoryId} onCreated={(category) => {
         onCategoryCreated(category);
         setCategoryId(category.id);
-        if (formRef.current) onChange(formRef.current, category.id);
+        if (formRef.current) onChange(formRef.current, { categoryId: category.id });
       }} />
+      <ProductSkuField categoryId={categoryId} defaultMode={initial?.skuMode} defaultValue={initialValue("sku", editing?.sku)} productId={editing?.id} onDraftChange={(sku) => {
+        if (formRef.current) onChange(formRef.current, { sku });
+      }} />
+      <ProductField defaultValue={initialValue("slug", editing?.slug)} label="Dirección del producto (opcional)" help="Es la parte final de la URL. Si la dejás vacía, se genera desde el nombre." example="Ejemplo: /producto/cinturon-toro" name="slug" placeholder="cinturon-toro" required={false} />
       <GuidedField label="Descripción" help="Explicá materiales, medidas, beneficios o cuidados. Ayuda al cliente a decidir." example="Ejemplo: Cuero vacuno, hebilla metálica y ancho de 3 cm."><textarea defaultValue={initialValue("description", editing?.description ?? "")} name="description" placeholder="Describí el producto con información útil" /></GuidedField>
       </FormSection>
 

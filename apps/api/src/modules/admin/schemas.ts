@@ -114,13 +114,19 @@ const productSchema = z
   })
   .strict();
 
-export const createProductSchema = productSchema.extend({
+const createProductFields = productSchema.extend({
   images: productSchema.shape.images.default([]),
   active: productSchema.shape.active.default(true),
   tags: productSchema.shape.tags.default([]),
   featured: productSchema.shape.featured.default(false),
   featuredOrder: productSchema.shape.featuredOrder.default(0),
-}).refine(framesMatchImages, { path: ["images"], message: "El encuadre debe corresponder a una imagen de la galería" });
+});
+
+export const createProductSchema = createProductFields.refine(framesMatchImages, { path: ["images"], message: "El encuadre debe corresponder a una imagen de la galería" });
+
+export const createProductRequestSchema = createProductFields.extend({ sku: productSchema.shape.sku.optional() })
+  .refine(({ sku, categoryId }) => Boolean(sku || categoryId), { path: ["sku"], message: "Ingresá un SKU o elegí una categoría para generarlo" })
+  .refine(framesMatchImages, { path: ["images"], message: "El encuadre debe corresponder a una imagen de la galería" });
 
 export const updateProductSchema = productSchema
   .partial()

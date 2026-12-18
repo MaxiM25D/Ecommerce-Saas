@@ -169,6 +169,7 @@ model Tenant {
   memberships            Membership[]
   categories             Category[]
   products               Product[]
+  productSkuSequences    ProductSkuSequence[]
   productVariants        ProductVariant[]
   customers              Customer[]
   customerSessions       CustomerSession[]
@@ -507,6 +508,15 @@ model Product {
   @@unique([tenantId, id])
   @@index([tenantId, active])
   @@index([tenantId, categoryId])
+}
+
+model ProductSkuSequence {
+  tenantId   String
+  prefix     String
+  lastNumber String
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, prefix])
 }
 
 model ProductStockAlert {
