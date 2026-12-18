@@ -485,6 +485,8 @@ model Product {
   cashPriceInCents         Int?
   stock          Int              @default(0)
   active         Boolean          @default(true)
+  outOfStockSince DateTime?
+  stockArchivedAt DateTime?
   brand          String?
   tags           String[]         @default([])
   featured       Boolean          @default(false)
@@ -508,6 +510,7 @@ model Product {
   @@unique([tenantId, id])
   @@index([tenantId, active])
   @@index([tenantId, categoryId])
+  @@index([active, outOfStockSince])
 }
 
 model ProductSkuSequence {
@@ -520,15 +523,20 @@ model ProductSkuSequence {
 }
 
 model ProductStockAlert {
-  id        String   @id @default(cuid())
-  tenantId  String
-  productId String
-  email     String
-  createdAt DateTime @default(now())
-  product   Product @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  id                      String    @id @default(cuid())
+  tenantId                String
+  productId               String
+  email                   String?
+  customerName            String?
+  visitorKey              String?
+  stockoutStartedAt       DateTime
+  notificationProcessedAt DateTime?
+  createdAt               DateTime  @default(now())
+  product                 Product   @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
 
-  @@unique([tenantId, productId, email])
-  @@index([createdAt])
+  @@unique([tenantId, productId, stockoutStartedAt, email], map: "ProductStockAlert_episode_email_key")
+  @@unique([tenantId, productId, stockoutStartedAt, visitorKey], map: "ProductStockAlert_episode_visitor_key")
+  @@index([notificationProcessedAt, createdAt])
 }
 
 model ProductVariant {

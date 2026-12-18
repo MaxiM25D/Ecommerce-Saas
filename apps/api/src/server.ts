@@ -4,7 +4,7 @@ import { database } from "./database.js";
 import { releaseExpiredReservations } from "./services/orders.js";
 import { log } from "./services/logger.js";
 import { processPendingNotifications } from "./services/notifications.js";
-import { queueProductStockAlerts } from "./services/stock-alerts.js";
+import { archiveProductsWithoutStock, queueProductStockAlerts } from "./services/stock-alerts.js";
 import { processDueBillingCancellations, processExpiredTrials } from "./services/saas-billing.js";
 import { expireManualSubscriptions } from "./services/saas-transfers.js";
 
@@ -30,6 +30,12 @@ async function sweepReservations(): Promise<void> {
   } catch (error) {
     log("error", "reservation_sweep_failed", { error });
   } finally {
+    try {
+      const archived = await archiveProductsWithoutStock();
+      if (archived > 0) log("info", "out_of_stock_products_archived", { archived });
+    } catch (error) {
+      log("error", "out_of_stock_archive_failed", { error });
+    }
     reservationSweepRunning = false;
   }
 }

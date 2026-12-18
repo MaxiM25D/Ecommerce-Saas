@@ -32,6 +32,8 @@ import {
   productImportModeSchema,
   productListQuerySchema,
   productSkuQuerySchema,
+  restockContactsQuerySchema,
+  restockRequestsQuerySchema,
   resourceIdSchema,
   updateCategorySchema,
   updateProductSchema,
@@ -263,6 +265,7 @@ adminRouter.get("/products", async (request, response) => {
     ...(query.category === "NONE" ? { categoryId: null } : query.category !== "ALL"
       ? { category: { OR: [{ id: query.category }, { parentId: query.category }] } } : {}),
     ...(query.visibility === "ACTIVE" ? { active: true } : query.visibility === "HIDDEN" ? { active: false } : {}),
+    ...(query.visibility === "STOCK_ARCHIVED" ? { active: false, stockArchivedAt: { not: null } } : {}),
   };
   const [products, total, all, active, lowStock, subscription] = await Promise.all([
     database.product.findMany({ where, orderBy: { createdAt: "desc" }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { category: { select: { id: true, name: true, slug: true } } } }),
@@ -277,6 +280,51 @@ adminRouter.get("/products", async (request, response) => {
     pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) },
     summary: { total: all, active, lowStock, limit: subscription?.plan.maxProducts ?? 0 },
   });
+});
+
+const restockPageSize = 20;
+
+adminRouter.get("/products/restock-requests", canManage, async (request, response) => {
+  const { tenant } = getAuthContext(request);
+  const { page } = restockRequestsQuerySchema.parse(request.query);
+  const groups = await database.productStockAlert.groupBy({
+    by: ["productId", "stockoutStartedAt"],
+    where: { tenantId: tenant.id },
+    _count: { id: true, email: true },
+    orderBy: [{ _count: { id: "desc" } }, { stockoutStartedAt: "desc" }, { productId: "asc" }],
+    skip: (page - 1) * restockPageSize,
+    take: restockPageSize + 1,
+  });
+  const visibleGroups = groups.slice(0, restockPageSize);
+  const products = await database.product.findMany({
+    where: { tenantId: tenant.id, id: { in: visibleGroups.map(({ productId }) => productId) } },
+    select: { id: true, name: true, sku: true, active: true, outOfStockSince: true, stockArchivedAt: true },
+  });
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const periods = visibleGroups.flatMap((group) => {
+    const product = byId.get(group.productId);
+    return product ? [{
+      product, stockoutStartedAt: group.stockoutStartedAt,
+      requests: group._count.id, contacts: group._count.email,
+    }] : [];
+  });
+  response.set("Cache-Control", "private, no-store");
+  response.json({ periods, hasMore: groups.length > restockPageSize });
+});
+
+adminRouter.get("/products/:id/restock-requests", canManage, async (request, response) => {
+  const { tenant } = getAuthContext(request);
+  const productId = resourceIdSchema.parse(request.params.id);
+  const { page, stockoutStartedAt } = restockContactsQuerySchema.parse(request.query);
+  const contacts = await database.productStockAlert.findMany({
+    where: { tenantId: tenant.id, productId, stockoutStartedAt, email: { not: null } },
+    select: { id: true, email: true, customerName: true, createdAt: true },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * restockPageSize,
+    take: restockPageSize + 1,
+  });
+  response.set("Cache-Control", "private, no-store");
+  response.json({ contacts: contacts.slice(0, restockPageSize), hasMore: contacts.length > restockPageSize });
 });
 
 const skuSequence = /^(.*?)(\d+)(\D*)$/;

@@ -2,7 +2,10 @@ import { z } from "zod";
 
 import { newPasswordTextSchema } from "../auth/password.js";
 
-export const stockAlertSchema = z.object({ email: z.email().trim().toLowerCase().max(254) }).strict();
+export const stockAlertSchema = z.object({
+  email: z.email().trim().toLowerCase().max(254).optional(),
+  visitorId: z.string().regex(/^[\w-]{21,64}$/).optional(),
+}).strict();
 
 export const storefrontProductsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

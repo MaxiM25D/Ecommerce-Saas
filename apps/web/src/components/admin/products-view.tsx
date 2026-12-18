@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileSpreadsheet, FolderOpen, PackagePlus, Search, SlidersHorizontal, TriangleAlert, Upload, X } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileSpreadsheet, FolderOpen, PackagePlus, Search, SlidersHorizontal, TriangleAlert, Upload, X } from "lucide-react";
 import { nanoid } from "nanoid";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
@@ -15,6 +15,7 @@ import { EmptyState, Field as GuidedField, GuideLink, Tip, panelStyles as styles
 import { ProductCategoryField } from "./product-category-field";
 import { type ProductPhoto, ProductPhotoGallery } from "./product-photo-gallery";
 import { ProductSkuField, type SkuDraft } from "./product-sku-field";
+import { RestockRequestsDialog } from "./restock-requests-dialog";
 
 const money = new Intl.NumberFormat("es-AR", {
   style: "currency",
@@ -76,6 +77,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
   const [editing, setEditing] = useState<Product | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
+  const [showRestockRequests, setShowRestockRequests] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -377,6 +379,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
           <p className="mt-2 text-sm text-[#807384]">Buscá, filtrá y actualizá precio, stock, imágenes y visibilidad.</p>
         </div>
         {canManage && <div className="flex flex-wrap gap-2">
+          <button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={() => setShowRestockRequests(true)} type="button"><Bell aria-hidden="true" size={17} /> Solicitudes de reposición</button>
           <button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={openImport} type="button"><FileSpreadsheet aria-hidden="true" size={17} /> Importar archivo</button>
           <button className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d9cfe0] bg-white px-4 py-3 text-sm font-semibold text-[#6E3482]" onClick={() => setShowCategories(true)} type="button"><FolderOpen aria-hidden="true" size={17} /> Editar categorías</button>
           <button className={styles.button} onClick={() => openForm(null)} type="button"><PackagePlus aria-hidden="true" size={17} /> {draft ? "Continuar borrador" : "Nuevo producto"}</button>
@@ -397,7 +400,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_15rem_13rem]">
           <label className="relative"><span className="sr-only">Buscar producto</span><Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[#918495]" /><input className="control pl-10!" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nombre, SKU o marca" /></label>
           <label><span className="sr-only">Filtrar por categoría</span><select className="control" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setPage(1); }}><option value="ALL">Todas las categorías</option><option value="NONE">Sin categoría</option><CategoryOptions categories={categories} /></select></label>
-          <label><span className="sr-only">Filtrar por visibilidad</span><select className="control" value={visibilityFilter} onChange={(event) => { setVisibilityFilter(event.target.value); setPage(1); }}><option value="ALL">Visibles y ocultos</option><option value="ACTIVE">Solo visibles</option><option value="HIDDEN">Solo ocultos</option></select></label>
+          <label><span className="sr-only">Filtrar por visibilidad</span><select className="control" value={visibilityFilter} onChange={(event) => { setVisibilityFilter(event.target.value); setPage(1); }}><option value="ALL">Visibles y ocultos</option><option value="ACTIVE">Solo visibles</option><option value="HIDDEN">Solo ocultos</option><option value="STOCK_ARCHIVED">Ocultos por falta de stock</option></select></label>
         </div>
         <p className="mt-3 text-xs text-[#918495]">Mostrando {products.length} de {pagination.total} resultados. Los filtros se procesan en el servidor.</p>
       </section>
@@ -440,7 +443,9 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
                       <span className={product.stock < 5 ? "font-semibold text-red-600" : "text-stone-600"}>{product.stock}</span>
                     </td>
                     <td className="px-5 py-4">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${product.active ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{product.active ? "Activo" : "Oculto"}</span>
+                      <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${product.active ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-600"}`}>
+                        {product.active ? "Activo" : product.stockArchivedAt ? "Oculto por falta de stock" : "Oculto"}
+                      </span>
                     </td>
                     <td className="px-5 py-4 text-right">
                       {canManage ? (
@@ -516,6 +521,8 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
           }
         }} role={role} />
       )}
+
+      {showRestockRequests && <RestockRequestsDialog onClose={() => setShowRestockRequests(false)} />}
 
       {showImport && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="import-title">
@@ -626,6 +633,7 @@ function ProductForm({ categories, draftFields, editing, error, busy, photos, mi
       </FormSection>
 
       <FormSection title="5. Publicación" help="Elegí si ya puede verse y si querés mostrarlo en lugares destacados.">
+      {editing?.stockArchivedAt && !editing.active && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">Este producto se ocultó después de 30 días sin stock. Cuando lo repongas, marcá Producto activo para volver a publicarlo.</p>}
       <div className="grid gap-4 sm:grid-cols-2">
         <ProductField defaultValue={initialValue("featuredOrder", String(editing?.featuredOrder ?? 0))} label="Orden entre destacados" help="Los números menores aparecen primero. 0 es la primera posición." example="Ejemplo: 0" min="0" name="featuredOrder" placeholder="0" type="number" />
         <label className="flex items-center justify-between rounded-xl border border-[#e6dfe8] bg-[#fdfcfe] px-4 py-3">

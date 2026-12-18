@@ -24,6 +24,7 @@ export type Product = {
   images: string[];
   imageFrames?: ProductImageFrame[];
   active: boolean;
+  stockArchivedAt?: string | null;
   brand: string | null;
   tags: string[];
   featured: boolean;

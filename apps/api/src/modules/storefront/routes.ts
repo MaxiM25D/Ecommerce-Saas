@@ -39,7 +39,7 @@ import {
 import { requireCustomerSession } from "../../services/customer-auth.js";
 import { calculateShippingQuotes } from "../../services/shipping-quotes.js";
 import { applyPaymentPricing } from "../../services/payment-pricing.js";
-import { productInStock } from "../../services/stock-alerts.js";
+import { productInStock, registerRestockRequest } from "../../services/stock-alerts.js";
 import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt } from "../../services/purchase-receipts.js";
 
 export const storefrontRouter = Router();
@@ -349,19 +349,13 @@ storefrontRouter.get("/:slug/products", async (request, response) => {
 });
 
 storefrontRouter.post("/:slug/products/:productSlug/stock-alert", stockAlertLimiter, async (request, response) => {
-  const slug = tenantSlug.parse(request.params.slug);
+  const storeSlug = tenantSlug.parse(request.params.slug);
   const productSlug = tenantSlug.parse(request.params.productSlug);
-  const { email } = stockAlertSchema.parse(request.body);
-  const where = { slug: productSlug, active: true, tenant: { slug, status: "ACTIVE" as const } };
-  const product = await database.product.findFirst({ where, select: { id: true, tenantId: true } });
-  if (!product) throw new HttpError(404, "Producto no encontrado");
-  const unavailable = await database.product.findFirst({ where: { id: product.id, AND: [where], NOT: productInStock }, select: { id: true } });
-  if (!unavailable) throw new HttpError(409, "El producto ya está disponible. Actualizá la página para verlo.");
-  await database.productStockAlert.createMany({
-    data: [{ tenantId: product.tenantId, productId: product.id, email }],
-    skipDuplicates: true,
-  });
-  response.sendStatus(204);
+  const input = stockAlertSchema.parse(request.body);
+  const result = await registerRestockRequest({ ...input, storeSlug, productSlug, sessionToken: request.get("x-customer-session") });
+  response.setHeader("Cache-Control", "no-store");
+  if (input.visitorId) response.json(result);
+  else response.sendStatus(204);
 });
 
 storefrontRouter.post(

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import request from "supertest";
@@ -6,16 +7,19 @@ import request from "supertest";
 import { app } from "../src/app.js";
 import { database } from "../src/database.js";
 import { processPendingNotifications } from "../src/services/notifications.js";
-import { queueProductStockAlerts } from "../src/services/stock-alerts.js";
+import { archiveProductsWithoutStock, queueProductStockAlerts } from "../src/services/stock-alerts.js";
 
 const alphaSlug = "storefront-alpha";
 const betaSlug = "storefront-beta";
 const suspendedSlug = "storefront-suspended";
+const demandSlug = "storefront-restock-demand";
+const demandOwner = "owner@restock-demand.test";
 
 async function cleanup(): Promise<void> {
   await database.tenant.deleteMany({
-    where: { slug: { in: [alphaSlug, betaSlug, suspendedSlug] } },
+    where: { slug: { in: [alphaSlug, betaSlug, suspendedSlug, demandSlug] } },
   });
+  await database.user.deleteMany({ where: { email: demandOwner } });
 }
 
 before(async () => {
@@ -252,10 +256,92 @@ test("los agotados quedan después de los disponibles y la reposición avisa una
   const notices = await database.notificationLog.findMany({ where: { recipient: email, event: "PRODUCT_BACK_IN_STOCK" } });
   assert.equal(notices.length, 1);
   assert.equal(notices[0]!.actionUrl, `/tienda/${alphaSlug}/producto/${soldOut.slug}`);
-  assert.equal(await database.productStockAlert.count({ where: { productId: soldOut.id } }), 0);
+  assert.ok((await database.productStockAlert.findFirstOrThrow({ where: { productId: soldOut.id } })).notificationProcessedAt);
   await processPendingNotifications();
   assert.equal((await database.notificationLog.findUniqueOrThrow({ where: { id: notices[0]!.id } })).status, "SENT");
   const restocked = await request(app).get(catalog).query({ sort: "price_asc", limit: 1 }).expect(200);
   assert.equal(restocked.body.products[0].slug, soldOut.slug);
   assert.equal(restocked.body.products[0].featured, true);
+});
+
+test("una reposición breve reinicia el plazo de agotamiento de un producto con variantes", async () => {
+  const tenant = await database.tenant.findUniqueOrThrow({ where: { slug: alphaSlug } });
+  const since = new Date(Date.now() - 31 * 86_400_000);
+  const product = await database.product.create({ data: {
+    tenantId: tenant.id, sku: "RESTOCK-CYCLE", name: "Aro de reposición", slug: "aro-reposicion",
+    priceInCents: 100, outOfStockSince: since,
+    variants: { create: { sku: "RESTOCK-CYCLE-V", name: "Dorado", options: {}, priceInCents: 100, stock: 0 } },
+  }, include: { variants: true } });
+  const variant = { id: product.variants[0]!.id };
+  await database.productVariant.update({ where: variant, data: { stock: 1 } });
+  assert.equal((await database.product.findUniqueOrThrow({ where: { id: product.id } })).outOfStockSince, null);
+  await database.productVariant.update({ where: variant, data: { stock: 0 } });
+  const productAfterRestock = await database.product.findUniqueOrThrow({ where: { id: product.id } });
+  assert.ok(productAfterRestock.outOfStockSince && productAfterRestock.outOfStockSince > since);
+  await archiveProductsWithoutStock();
+  assert.equal((await database.product.findUniqueOrThrow({ where: { id: product.id } })).active, true);
+});
+
+test("las solicitudes conservan contactos y totales anónimos tras ocultar el producto a los 30 días", async () => {
+  const owner = request.agent(app);
+  await owner.post("/api/auth/register").send({
+    email: demandOwner, password: "OwnerPass123!", firstName: "Ariel", lastName: "Vendedor",
+    storeName: "Tienda reposiciones", storeSlug: demandSlug,
+  }).expect(201);
+  const tenant = await database.tenant.findUniqueOrThrow({ where: { slug: demandSlug } });
+  const now = new Date();
+  const since = new Date(now.getTime() - 30 * 86_400_000 + 60_000);
+  const soldOut = await database.product.create({ data: {
+    tenantId: tenant.id, sku: "REORDER-1", name: "Pulsera", slug: "pulsera", priceInCents: 1500, outOfStockSince: since,
+  } });
+  const base = `/api/storefront/${demandSlug}/products`;
+  const alert = `${base}/pulsera/stock-alert`;
+  const visitorId = randomUUID();
+  await Promise.all([1, 2].map(() => request(app).post(alert).send({ visitorId }).expect(200, { hasEmail: false })));
+
+  const emailVisitor = randomUUID();
+  await request(app).post(alert).send({ visitorId: emailVisitor }).expect(200, { hasEmail: false });
+  await request(app).post(alert).send({ visitorId: emailVisitor, email: "aviso@restock-demand.test" }).expect(200, { hasEmail: true });
+
+  const customerVisitor = randomUUID();
+  const customer = await request(app).post(`/api/storefront/${demandSlug}/customer-auth/register`).send({
+    email: "compradora@restock-demand.test", password: "BuyerPass123!", firstName: "Ana", lastName: "Díaz",
+  }).expect(201);
+  await request(app).post(alert).set("x-customer-session", customer.body.sessionToken).send({ visitorId: customerVisitor })
+    .expect(200, { hasEmail: true });
+
+  await archiveProductsWithoutStock(now);
+  await request(app).get(`${base}/pulsera`).expect(200);
+  await archiveProductsWithoutStock(new Date(since.getTime() + 30 * 86_400_000));
+  await request(app).get(`${base}/pulsera`).expect(404);
+  await request(app).get(`${base}/pulsera/metadata`).expect(404);
+  assert.equal((await request(app).get(base).expect(200)).body.products.length, 0);
+  await request(app).post(alert).send({ visitorId: randomUUID() }).expect(404);
+
+  const report = await owner.get("/api/admin/products/restock-requests").expect(200);
+  assert.equal(report.body.periods.length, 1);
+  const [period] = report.body.periods;
+  assert.equal(period.requests, 3);
+  assert.equal(period.contacts, 2);
+  assert.equal(period.product.active, false);
+  assert.ok(period.product.stockArchivedAt);
+  const contactsUrl = `/api/admin/products/${soldOut.id}/restock-requests`;
+  await request(app).get(contactsUrl).query({ stockoutStartedAt: since.toISOString() }).expect(401);
+  const contacts = await owner.get(contactsUrl).query({ stockoutStartedAt: since.toISOString() }).expect(200);
+  assert.deepEqual(contacts.body.contacts.map(({ email, customerName }: { email: string; customerName: string | null }) =>
+    ({ email, customerName })).sort((a: { email: string }, b: { email: string }) => a.email.localeCompare(b.email)), [
+    { email: "aviso@restock-demand.test", customerName: null },
+    { email: "compradora@restock-demand.test", customerName: "Ana Díaz" },
+  ]);
+
+  await owner.patch(`/api/admin/products/${soldOut.id}`).send({ stock: 2 }).expect(200);
+  await request(app).get(`${base}/pulsera`).expect(404);
+  await owner.patch(`/api/admin/products/${soldOut.id}`).send({ active: true }).expect(200);
+  await request(app).get(`${base}/pulsera`).expect(200);
+  await queueProductStockAlerts();
+  assert.equal(await database.productStockAlert.count({ where: { productId: soldOut.id, notificationProcessedAt: { not: null } } }), 2);
+  assert.equal((await owner.get("/api/admin/products/restock-requests").expect(200)).body.periods[0].requests, 3);
+  await owner.patch(`/api/admin/products/${soldOut.id}`).send({ stock: 0 }).expect(200);
+  await request(app).post(alert).send({ visitorId }).expect(200, { hasEmail: false });
+  assert.equal((await owner.get("/api/admin/products/restock-requests").expect(200)).body.periods.length, 2);
 });
