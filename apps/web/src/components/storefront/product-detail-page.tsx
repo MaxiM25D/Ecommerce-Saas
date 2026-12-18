@@ -19,6 +19,7 @@ import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
 import { specialUnitPrice } from "./payment-pricing";
 import { hasProductStock, RestockAlert } from "./restock-alert";
+import { findProductImageFrame } from "@/lib/product-image-frame";
 
 export function ProductDetailPage({
   slug,
@@ -58,7 +59,7 @@ export function ProductDetailPage({
   if (!data) return <StorefrontLoading />;
   return (
     <StorefrontShell store={data.store}>
-      <ProductDetail product={data.product} store={data.store} />
+      <ProductDetail key={data.product.id} product={data.product} store={data.store} />
     </StorefrontShell>
   );
 }
@@ -70,7 +71,7 @@ function ProductDetail({
   product: StorefrontProduct;
   store: PublicStore;
 }) {
-  const [selectedImage, setSelectedImage] = useState(product.images[0]);
+  const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [variantId, setVariantId] = useState(product.variants.find((variant) => variant.stock > 0)?.id ?? product.variants[0]?.id ?? "");
@@ -110,7 +111,8 @@ function ProductDetail({
         <section>
           <ProductImage
             className="aspect-square w-full rounded-[var(--store-radius)] border border-stone-200/70 shadow-[0_18px_60px_rgba(28,20,28,0.07)]"
-            image={selectedImage}
+            frame={findProductImageFrame(product.imageFrames, product.images, selectedImage)}
+            image={product.images[selectedImage]}
             name={product.name}
           />
           {product.images.length > 1 && (
@@ -119,13 +121,14 @@ function ProductDetail({
                 <button
                   aria-label={`Ver imagen ${index + 1} de ${product.name}`}
                   className="shrink-0 overflow-hidden rounded-[calc(var(--store-radius)*.65)] border-2 transition"
-                  key={image}
-                  onClick={() => setSelectedImage(image)}
-                  style={{ borderColor: selectedImage === image ? primaryColor : "transparent" }}
+                  key={`${index}:${image}`}
+                  onClick={() => setSelectedImage(index)}
+                  style={{ borderColor: selectedImage === index ? primaryColor : "transparent" }}
                   type="button"
                 >
                   <ProductImage
                     className="h-20 w-20"
+                    frame={findProductImageFrame(product.imageFrames, product.images, index)}
                     image={image}
                     name={product.name}
                   />

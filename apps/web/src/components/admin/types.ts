@@ -1,3 +1,5 @@
+import type { ProductImageFrame } from "@/lib/product-image-frame";
+
 export type Role = "OWNER" | "ADMIN" | "STAFF";
 
 export type Category = {
@@ -20,6 +22,7 @@ export type Product = {
   cashPriceInCents: number | null;
   stock: number;
   images: string[];
+  imageFrames?: ProductImageFrame[];
   active: boolean;
   brand: string | null;
   tags: string[];

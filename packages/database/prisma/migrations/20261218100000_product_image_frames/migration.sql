@@ -1,0 +1,1 @@
+ALTER TABLE "Product" ADD COLUMN "imageFrames" JSONB NOT NULL DEFAULT '[]';

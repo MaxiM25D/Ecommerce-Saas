@@ -1,3 +1,5 @@
+import type { ProductImageFrame } from "@/lib/product-image-frame";
+
 export type StorefrontCategory = {
   id: string;
   name: string;
@@ -13,6 +15,7 @@ export type StorefrontProduct = {
   name: string;
   description: string | null;
   images: string[];
+  imageFrames?: ProductImageFrame[];
   priceInCents: number;
   bankTransferPriceInCents: number | null;
   cashPriceInCents: number | null;

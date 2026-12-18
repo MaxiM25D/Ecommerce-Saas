@@ -81,7 +81,10 @@ app.use(async (request, _response, next) => {
 });
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
-app.use("/uploads", express.static(publicRoot, { maxAge: "1d" }));
+app.use("/uploads", express.static(publicRoot, {
+  maxAge: "1d",
+  setHeaders: (response) => response.setHeader("Cross-Origin-Resource-Policy", "cross-origin"),
+}));
 
 app.get("/api/health", (_request, response) => {
   response.json({ status: "ok", service: "infinityshop-api", version: environment.APP_VERSION, uptimeSeconds: Math.round(process.uptime()) });

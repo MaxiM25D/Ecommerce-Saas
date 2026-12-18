@@ -73,6 +73,22 @@ export const updateCategorySchema = createCategorySchema
   .partial()
   .refine((input) => Object.keys(input).length > 0, "Enviá al menos un campo");
 
+const imageFrameSchema = z.object({
+  url: z.url().max(2048),
+  index: z.number().int().min(0).max(7),
+  aspectRatio: z.number().min(0.000001).max(1_000_000),
+  zoom: z.number().min(1).max(4),
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+}).strict();
+
+function framesMatchImages({ images, imageFrames }: { images?: string[]; imageFrames?: { url: string; index: number }[] }) {
+  return !imageFrames?.length || (
+    imageFrames.every(({ url, index }) => images?.[index] === url) &&
+    new Set(imageFrames.map(({ index }) => index)).size === imageFrames.length
+  );
+}
+
 const productSchema = z
   .object({
     categoryId: resourceId.nullable().optional(),
@@ -85,6 +101,7 @@ const productSchema = z
     cashPriceInCents: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
     stock: z.number().int().min(0).max(2_000_000_000),
     images: z.array(z.url().max(2048)).max(8),
+    imageFrames: z.array(imageFrameSchema).max(8).optional(),
     active: z.boolean(),
     brand: z.string().trim().max(100).nullable().optional(),
     tags: z.array(z.string().trim().min(1).max(50)).max(20),
@@ -103,11 +120,12 @@ export const createProductSchema = productSchema.extend({
   tags: productSchema.shape.tags.default([]),
   featured: productSchema.shape.featured.default(false),
   featuredOrder: productSchema.shape.featuredOrder.default(0),
-});
+}).refine(framesMatchImages, { path: ["images"], message: "El encuadre debe corresponder a una imagen de la galería" });
 
 export const updateProductSchema = productSchema
   .partial()
-  .refine((input) => Object.keys(input).length > 0, "Enviá al menos un campo");
+  .refine((input) => Object.keys(input).length > 0, "Enviá al menos un campo")
+  .refine(framesMatchImages, { path: ["images"], message: "El encuadre debe corresponder a una imagen de la galería" });
 
 export const updateStoreSchema = z
   .object({

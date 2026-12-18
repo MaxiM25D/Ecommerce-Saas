@@ -478,6 +478,7 @@ model Product {
   name           String
   description    String?
   images         String[]         @default([])
+  imageFrames    Json             @default("[]")
   priceInCents   Int
   bankTransferPriceInCents Int?
   cashPriceInCents         Int?

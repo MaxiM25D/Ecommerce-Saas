@@ -51,6 +51,7 @@ const productSelection = {
   name: true,
   description: true,
   images: true,
+  imageFrames: true,
   priceInCents: true,
   bankTransferPriceInCents: true,
   cashPriceInCents: true,

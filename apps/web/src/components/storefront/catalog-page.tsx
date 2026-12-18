@@ -16,6 +16,7 @@ import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
 import { specialUnitPrice } from "./payment-pricing";
 import { hasProductStock, RestockAlert } from "./restock-alert";
+import { findProductImageFrame } from "@/lib/product-image-frame";
 
 const emptyProducts: StorefrontProduct[] = [];
 
@@ -209,6 +210,7 @@ export function ProductCard({
         <div className="relative overflow-hidden rounded-[calc(var(--store-radius)*.8)]">
           <ProductImage
             className="aspect-[4/5] w-full transition duration-500 group-hover:scale-[1.025]"
+            frame={findProductImageFrame(product.imageFrames, product.images, 0)}
             image={product.images[0]}
             name={product.name}
           />

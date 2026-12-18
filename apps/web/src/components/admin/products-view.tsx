@@ -1,16 +1,18 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileSpreadsheet, PackagePlus, Search, SlidersHorizontal, TriangleAlert, Upload, X } from "lucide-react";
+import { nanoid } from "nanoid";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import Image from "next/image";
 
-import { FilePicker } from "@/components/file-picker";
+import { ProductImage } from "@/components/product-photo";
 import { ApiError, apiRequest } from "@/lib/api";
 import { confirmAction } from "@/lib/confirm-action";
+import { findProductImageFrame, isProductImageFrame, type ProductImageFrame } from "@/lib/product-image-frame";
 import { CategoryOptions, categoryLabel } from "./category-options";
 import type { Category, Product, Role } from "./types";
 import { EmptyState, Field as GuidedField, GuideLink, Tip, panelStyles as styles } from "./guided-panel";
 import { ProductCategoryField } from "./product-category-field";
+import { type ProductPhoto, ProductPhotoGallery } from "./product-photo-gallery";
 import { ProductSkuField } from "./product-sku-field";
 
 const money = new Intl.NumberFormat("es-AR", {
@@ -31,7 +33,18 @@ type ImportPreview = {
   sample: Array<{ row: number; sku: string; name: string; priceInCents: number; stock: number; action: "CREATE" | "UPDATE" }>;
 };
 
-type ProductDraft = { fields: Record<string, string>; open: boolean; hadFiles: boolean };
+type ProductDraft = { fields: Record<string, string>; open: boolean; hadFiles: boolean; imageFrames?: ProductImageFrame[] };
+
+function photosFromUrls(urls: string[], frames?: ProductImageFrame[]): ProductPhoto[] {
+  return urls.map((url, index) => ({
+    id: nanoid(), url, frame: findProductImageFrame(frames, urls, index),
+  }));
+}
+
+function draftPhotos(draft: ProductDraft | null): ProductPhoto[] {
+  const urls = draft?.fields.images?.split("\n").map((url) => url.trim()).filter(Boolean) ?? [];
+  return photosFromUrls(urls.slice(0, 8), Array.isArray(draft?.imageFrames) ? draft.imageFrames.filter(isProductImageFrame) : undefined);
+}
 
 function readDraft(key: string): ProductDraft | null {
   try {
@@ -68,8 +81,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
   const [page, setPage] = useState(1);
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [visibilityFilter, setVisibilityFilter] = useState("ALL");
-  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
-  const [imageFileNames, setImageFileNames] = useState<string[]>([]);
+  const [photos, setPhotos] = useState<ProductPhoto[]>([]);
   const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [draftError, setDraftError] = useState(false);
   const [missingFiles, setMissingFiles] = useState(false);
@@ -82,6 +94,19 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
   const [importError, setImportError] = useState("");
   const [notice, setNotice] = useState("");
   const requestSequence = useRef(0);
+  const photoObjectUrls = useRef(new Set<string>());
+  const uploadedPhotos = useRef(new WeakMap<File, string>());
+  const hasFiles = photos.some(({ file }) => Boolean(file));
+
+  const replacePhotos = useCallback((nextPhotos: ProductPhoto[]) => {
+    const nextUrls = new Set(nextPhotos.map(({ url }) => url));
+    for (const url of photoObjectUrls.current) {
+      if (nextUrls.has(url)) continue;
+      URL.revokeObjectURL(url);
+      photoObjectUrls.current.delete(url);
+    }
+    setPhotos(nextPhotos);
+  }, []);
 
   const loadProducts = useCallback(async () => {
     const sequence = ++requestSequence.current;
@@ -119,6 +144,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       if (!saved) return;
       setDraft(saved);
       if (saved.open) {
+        setPhotos(draftPhotos(saved));
         setMissingFiles(saved.hadFiles);
         setShowForm(true);
       }
@@ -126,17 +152,20 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
     return () => window.clearTimeout(timeout);
   }, [canManage, draftKey]);
 
-  useEffect(() => () => imagePreviews.forEach((url) => URL.revokeObjectURL(url)), [imagePreviews]);
+  useEffect(() => {
+    const urls = photoObjectUrls.current;
+    return () => { urls.forEach((url) => URL.revokeObjectURL(url)); urls.clear(); };
+  }, []);
 
   useEffect(() => {
-    if (!showForm || !(busy || editingDirty || draftError || imageFileNames.length)) return;
+    if (!showForm || !(busy || editingDirty || draftError || hasFiles)) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [showForm, busy, editingDirty, draftError, imageFileNames.length]);
+  }, [showForm, busy, editingDirty, draftError, hasFiles]);
 
   const saveDraft = useCallback((value: ProductDraft | null) => {
     setDraft(value);
@@ -151,7 +180,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
 
   const closeForm = useCallback(async () => {
     if (busy) return;
-    if (editingDirty || imageFileNames.length > 0) {
+    if (editingDirty || hasFiles) {
       const confirmed = await confirmAction({
         title: "¿Cerrar el formulario?",
         description: editing
@@ -162,10 +191,9 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       if (!confirmed) return;
     }
     if (!editing && draft) saveDraft({ ...draft, open: false });
-    setImagePreviews([]);
-    setImageFileNames([]);
+    replacePhotos([]);
     setShowForm(false);
-  }, [busy, draft, editing, editingDirty, imageFileNames.length, saveDraft]);
+  }, [busy, draft, editing, editingDirty, hasFiles, replacePhotos, saveDraft]);
 
   useEffect(() => {
     if (!showForm) return;
@@ -179,23 +207,41 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
     setEditing(product);
     setError("");
     setShowForm(true);
-    setImagePreviews([]);
-    setImageFileNames([]);
+    replacePhotos(product ? photosFromUrls(product.images, product.imageFrames) : draftPhotos(draft));
     setEditingDirty(false);
     setMissingFiles(!product && Boolean(draft?.hadFiles));
     if (!product && draft) saveDraft({ ...draft, open: true });
   }
 
-  function formChanged(element: HTMLFormElement, categoryId?: string) {
+  function formChanged(element: HTMLFormElement, categoryId?: string, nextPhotos = photos, needsFiles = missingFiles) {
     if (editing) {
       setEditingDirty(true);
       return;
     }
     const form = new FormData(element);
     if (categoryId !== undefined) form.set("categoryId", categoryId);
-    const hasFiles = form.getAll("imageFiles").some((file) => file instanceof File && file.size > 0);
     const fields = Object.fromEntries(Array.from(form).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-    saveDraft({ fields, open: true, hadFiles: hasFiles || missingFiles });
+    const linkedPhotos = nextPhotos.filter(({ file }) => !file);
+    fields.images = linkedPhotos.map(({ url }) => url).join("\n");
+    const imageFrames = linkedPhotos.flatMap(({ frame, url }, index) => frame ? [{ ...frame, url, index }] : []);
+    saveDraft({ fields, imageFrames, open: true, hadFiles: nextPhotos.some(({ file }) => Boolean(file)) || needsFiles });
+  }
+
+  function updateGallery(nextPhotos: ProductPhoto[], form: HTMLFormElement) {
+    const needsFiles = missingFiles && !nextPhotos.some(({ file }) => Boolean(file));
+    setMissingFiles(needsFiles);
+    replacePhotos(nextPhotos);
+    formChanged(form, undefined, nextPhotos, needsFiles);
+  }
+
+  function addPhotoFiles(files: File[], form: HTMLFormElement) {
+    if (!files.length) return;
+    const added = files.map((file) => {
+      const url = URL.createObjectURL(file);
+      photoObjectUrls.current.add(url);
+      return { id: nanoid(), url, file };
+    });
+    updateGallery([...photos, ...added], form);
   }
 
   async function discardDraft() {
@@ -207,8 +253,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
     }))) return;
     saveDraft(null);
     setMissingFiles(false);
-    setImagePreviews([]);
-    setImageFileNames([]);
+    replacePhotos([]);
     setShowForm(false);
   }
 
@@ -218,18 +263,16 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
     setError("");
     const form = new FormData(event.currentTarget);
     try {
-      const images = String(form.get("images") ?? "")
-        .split("\n")
-        .map((url) => url.trim())
-        .filter(Boolean);
-      const selectedFiles = form.getAll("imageFiles").filter((entry): entry is File => entry instanceof File && entry.size > 0);
-      let uploadedImages: string[] = [];
-      if (selectedFiles.length) {
+      const pendingFiles = photos.flatMap(({ file }) => file && !uploadedPhotos.current.has(file) ? [file] : []);
+      if (pendingFiles.length) {
         const upload = new FormData();
-        selectedFiles.forEach((file) => upload.append("images", file));
+        pendingFiles.forEach((file) => upload.append("images", file));
         const uploadResult = await apiRequest<{ images: string[] }>("/admin/uploads/products", { method: "POST", body: upload });
-        uploadedImages = uploadResult.images;
+        if (uploadResult.images.length !== pendingFiles.length) throw new Error("La galería quedó incompleta");
+        pendingFiles.forEach((file, index) => uploadedPhotos.current.set(file, uploadResult.images[index]!));
       }
+      const urls = photos.map(({ file, url }) => file ? uploadedPhotos.current.get(file)! : url);
+      const imageFrames = photos.flatMap(({ frame }, index) => frame ? [{ ...frame, url: urls[index]!, index }] : []);
       const name = String(form.get("name") ?? "");
       const rawSlug = String(form.get("slug") ?? "").trim();
       const body = {
@@ -242,7 +285,8 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
         bankTransferPriceInCents: form.get("bankTransferPrice") ? Math.round(Number(form.get("bankTransferPrice")) * 100) : null,
         cashPriceInCents: form.get("cashPrice") ? Math.round(Number(form.get("cashPrice")) * 100) : null,
         stock: Number(form.get("stock")),
-        images: [...images, ...uploadedImages].slice(0, 8),
+        images: urls,
+        imageFrames,
         active: form.get("active") === "on",
         brand: form.get("brand") || null,
         tags: String(form.get("tags") ?? "")
@@ -264,8 +308,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
       if (!editing) saveDraft(null);
       setShowForm(false);
       setEditing(null);
-      setImagePreviews([]);
-      setImageFileNames([]);
+      replacePhotos([]);
       await loadProducts();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "No se pudo guardar el producto");
@@ -370,9 +413,7 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
                   <tr className="hover:bg-stone-50/60" key={product.id}>
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="h-12 w-12 shrink-0 rounded-xl bg-stone-100 bg-cover bg-center" style={product.images[0] ? { backgroundImage: `url(${product.images[0]})` } : undefined}>
-                          {!product.images[0] && <span className="grid h-full place-items-center font-serif text-stone-400">{product.name[0]}</span>}
-                        </div>
+                        <ProductImage className="size-12 shrink-0 rounded-xl" frame={findProductImageFrame(product.imageFrames, product.images, 0)} image={product.images[0]} name={product.name} />
                         <div className="min-w-0">
                           <p className="truncate font-semibold">{product.name}</p>
                           <p className="mt-0.5 text-xs text-stone-400">{product.sku}</p>
@@ -437,16 +478,13 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
               editing={editing}
               error={error}
               busy={busy}
-              imageFileNames={imageFileNames}
-              imagePreviews={imagePreviews}
+              photos={photos}
               missingFiles={missingFiles}
               onChange={formChanged}
               onCategoryCreated={(category) => setCategories((current) => [...current, category].sort((a, b) => a.name.localeCompare(b.name, "es")))}
-              onImagesChange={(files) => {
-                if (files.length) setMissingFiles(false);
-                setImageFileNames(files.map((file) => file.name));
-                setImagePreviews(files.map((file) => URL.createObjectURL(file)));
-              }}
+              onAddFiles={addPhotoFiles}
+              onAddUrls={(urls, form) => updateGallery([...photos, ...urls.map((url) => ({ id: nanoid(), url }))], form)}
+              onPhotosChange={updateGallery}
               onSubmit={submit}
             />
           </aside>
@@ -479,18 +517,19 @@ export function ProductsView({ onOpenCategories, role, tenantSlug, userEmail }: 
   );
 }
 
-function ProductForm({ categories, draftFields, editing, error, busy, imageFileNames, imagePreviews, missingFiles, onCategoryCreated, onChange, onImagesChange, onSubmit }: {
+function ProductForm({ categories, draftFields, editing, error, busy, photos, missingFiles, onCategoryCreated, onChange, onAddFiles, onAddUrls, onPhotosChange, onSubmit }: {
   categories: Category[];
   draftFields?: ProductDraft["fields"];
   editing: Product | null;
   error: string;
   busy: boolean;
-  imageFileNames: string[];
-  imagePreviews: string[];
+  photos: ProductPhoto[];
   missingFiles: boolean;
   onCategoryCreated: (category: Category) => void;
   onChange: (form: HTMLFormElement, categoryId?: string) => void;
-  onImagesChange: (files: File[]) => void;
+  onAddFiles: (files: File[], form: HTMLFormElement) => void;
+  onAddUrls: (urls: string[], form: HTMLFormElement) => void;
+  onPhotosChange: (photos: ProductPhoto[], form: HTMLFormElement) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const [initial] = useState(draftFields);
@@ -499,7 +538,9 @@ function ProductForm({ categories, draftFields, editing, error, busy, imageFileN
   const [categorySaving, setCategorySaving] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   return (
-    <form className="space-y-7" onChange={(event) => onChange(event.currentTarget)} onSubmit={(event) => {
+    <form className="space-y-7" onChange={(event) => {
+      if (event.target instanceof HTMLElement && !event.target.closest("[data-product-photo-gallery]")) onChange(event.currentTarget);
+    }} onSubmit={(event) => {
       if (categorySaving) event.preventDefault();
       else onSubmit(event);
     }} ref={formRef}>
@@ -547,22 +588,15 @@ function ProductForm({ categories, draftFields, editing, error, busy, imageFileN
       </div>
       </FormSection>
 
-      <FormSection title="4. Imágenes" help="La primera imagen se usa como portada del producto. Podés cargar hasta 8.">
-      <Tip title="Forma recomendada">Usá el botón para subir imágenes desde tu equipo. El campo de URL queda como alternativa si una imagen ya está publicada en Internet.</Tip>
-      {missingFiles && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">Volvé a seleccionar las imágenes que habías elegido desde tu equipo.</p>}
-      <div>
-        <span className="mb-1.5 block text-sm font-semibold text-[#4b3a50]">1. Subir imágenes desde tu equipo</span>
-        <p className="mb-3 text-xs leading-5 text-[#807384]">Formatos JPG, PNG, WEBP o AVIF. Máximo 5 MB por imagen.</p>
-        <FilePicker accept="image/jpeg,image/png,image/webp,image/avif" buttonLabel="Elegir imágenes" description="Hasta 8 archivos, máximo 5 MB cada uno" id={`product-images-${editing?.id ?? "new"}`} multiple name="imageFiles" onChange={onImagesChange} selectedNames={imageFileNames} tone="violet" />
-      </div>
-      {imagePreviews.length > 0 && (
-        <div className="grid grid-cols-3 gap-3">
-          {imagePreviews.map((url) => (
-            <Image alt="Vista previa" className="aspect-square rounded-xl object-cover" height={160} key={url} src={url} unoptimized width={160} />
-          ))}
-        </div>
-      )}
-      <div className="border-t border-[#eee9ef] pt-5"><GuidedField label="2. URLs de imágenes (opcional)" help="Alternativa para imágenes que ya están publicadas. Pegá una URL completa por línea." example="Ejemplo: https://misitio.com/cinturon.jpg"><textarea defaultValue={initialValue("images", editing?.images.join("\n"))} name="images" placeholder="https://.../producto.jpg" /></GuidedField></div>
+      <FormSection title="4. Fotos" help="La primera foto se usa como portada del producto. Elegí una foto para ajustar su encuadre.">
+        <ProductPhotoGallery
+          disabled={busy}
+          missingFiles={missingFiles}
+          onAddFiles={(files) => { if (formRef.current) onAddFiles(files, formRef.current); }}
+          onAddUrl={(urls) => { if (formRef.current) onAddUrls(urls, formRef.current); }}
+          onChange={(nextPhotos) => { if (formRef.current) onPhotosChange(nextPhotos, formRef.current); }}
+          photos={photos}
+        />
       </FormSection>
 
       <FormSection title="5. Publicación" help="Elegí si ya puede verse y si querés mostrarlo en lugares destacados.">

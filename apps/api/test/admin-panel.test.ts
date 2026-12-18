@@ -144,6 +144,29 @@ test("productos controlan precio, stock, imágenes, categoría y estado", async 
   assert.equal(crossTenantUpdate.status, 404);
 });
 
+test("los encuadres siguen a cada foto cuando se cambia la portada o se elimina una imagen", async () => {
+  const url = "/api/admin/products";
+  const images = ["https://images.example.com/front.jpg", "https://images.example.com/back.jpg"];
+  const frame = { url: images[1], index: 1, aspectRatio: 1.5, zoom: 1.2, x: 0.25, y: 0.75 };
+  const created = await ownerAgent.post(url).send({
+    sku: "ALPHA-FRAME", slug: "campera-con-fotos", name: "Campera con fotos",
+    priceInCents: 2000, stock: 1, images, imageFrames: [frame],
+  }).expect(201);
+  const productUrl = `${url}/${created.body.product.id}`;
+  const publicUrl = `/api/storefront/${ownerSlug}/products/campera-con-fotos`;
+  assert.deepEqual((await request(app).get(publicUrl).expect(200)).body.product.imageFrames, [frame]);
+
+  await ownerAgent.patch(productUrl).send({ images: [images[1]], imageFrames: [frame] }).expect(400);
+  const coverFrame = { ...frame, index: 0 };
+  const cover = await ownerAgent.patch(productUrl).send({ images: [images[1]], imageFrames: [coverFrame] }).expect(200);
+  assert.deepEqual(cover.body.product.images, [images[1]]);
+  assert.deepEqual(cover.body.product.imageFrames, [coverFrame]);
+  const removed = await ownerAgent.patch(productUrl).send({ images: [], imageFrames: [] }).expect(200);
+  assert.deepEqual(removed.body.product.images, []);
+  assert.deepEqual(removed.body.product.imageFrames, []);
+  await ownerAgent.delete(productUrl).expect(204);
+});
+
 test("el catálogo pagina, busca y filtra los productos en el servidor", async () => {
   const response = await ownerAgent
     .get("/api/admin/products")

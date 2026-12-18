@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 
+import { ProductImage } from "@/components/product-photo";
 import { CartProvider, useCart } from "./cart-context";
 import { SocialIcon } from "./social-icon";
 import type { PublicStore } from "./types";
@@ -411,33 +412,4 @@ function CartDrawer({
   );
 }
 
-export function ProductImage({
-  image,
-  name,
-  className,
-}: {
-  image?: string;
-  name: string;
-  className: string;
-}) {
-  return (
-    <div
-      aria-label={name}
-      className={`grid place-items-center overflow-hidden bg-stone-100 bg-cover bg-center ${className}`}
-      role="img"
-      style={
-        image
-          ? { backgroundImage: `url(${image})` }
-          : { background: "linear-gradient(145deg, #e7e5e4, #fafaf9)" }
-      }
-    >
-      {!image && (
-        <span className="font-serif text-2xl text-stone-400">
-          {name.slice(0, 1)}
-        </span>
-      )}
-    </div>
-  );
-}
-
-export { formatMoney };
+export { formatMoney, ProductImage };
