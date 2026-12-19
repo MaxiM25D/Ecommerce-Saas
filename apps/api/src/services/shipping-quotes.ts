@@ -128,22 +128,35 @@ export function calculateShippingQuotes(input: {
   const selectedZones = zones.filter(({ specificity }) => specificity === bestSpecificity).map(({ zone }) => zone);
   const productIds = new Set(input.lines.map(({ productId }) => productId));
   const categoryIds = new Set(input.lines.flatMap(({ categoryId }) => categoryId ? [categoryId] : []));
+  let minimumOrderInCents: number | null = null;
 
   const quotes = selectedZones.flatMap((zone) => zone.methods.flatMap((method) => {
-    if (method.minimumOrderInCents !== null && input.merchandiseInCents < method.minimumOrderInCents) return [];
     if (method.maximumOrderInCents !== null && input.merchandiseInCents > method.maximumOrderInCents) return [];
     if (method.minimumWeightInGrams !== null && physical.chargeableWeightInGrams < method.minimumWeightInGrams) return [];
     if (method.maximumWeightInGrams !== null && physical.chargeableWeightInGrams > method.maximumWeightInGrams) return [];
     if (method.excludedProductIds.some((id) => productIds.has(id)) || method.excludedCategoryIds.some((id) => categoryIds.has(id))) return [];
     if ((method.pricingType === "WEIGHT_TABLE" || method.minimumWeightInGrams !== null || method.maximumWeightInGrams !== null) && physical.missingPhysicalData) return [];
 
+    const configuredMinimum = method.minimumOrderInCents ?? 0;
+    const orderRates = method.pricingType === "ORDER_TOTAL_TABLE" ? parsedRateRules(method.rateRules) : [];
     const basePrice = method.pricingType === "FREE" || method.pricingType === "TO_AGREE"
       ? 0
       : method.pricingType === "WEIGHT_TABLE"
         ? tablePrice(parsedRateRules(method.rateRules), physical.chargeableWeightInGrams)
         : method.pricingType === "ORDER_TOTAL_TABLE"
-          ? tablePrice(parsedRateRules(method.rateRules), input.merchandiseInCents)
+          ? tablePrice(orderRates, input.merchandiseInCents)
           : method.priceInCents;
+
+    if (input.merchandiseInCents < configuredMinimum || (method.pricingType === "ORDER_TOTAL_TABLE" && basePrice === null)) {
+      const nextMinimum = method.pricingType === "ORDER_TOTAL_TABLE"
+        ? orderRates.map(({ from, to }) => ({ from: Math.max(from, configuredMinimum), to }))
+          .find(({ from, to }) => from > input.merchandiseInCents && (to === null || from <= to))?.from
+        : basePrice === null ? undefined : configuredMinimum;
+      if (nextMinimum !== undefined && (method.maximumOrderInCents === null || nextMinimum <= method.maximumOrderInCents)) {
+        minimumOrderInCents = minimumOrderInCents === null ? nextMinimum : Math.min(minimumOrderInCents, nextMinimum);
+      }
+      return [];
+    }
     if (basePrice === null) return [];
     const free = Boolean(method.freeShippingThresholdInCents && input.merchandiseInCents >= method.freeShippingThresholdInCents);
     const transitMin = method.estimatedDaysMin ?? method.estimatedDays ?? 0;
@@ -166,5 +179,10 @@ export function calculateShippingQuotes(input: {
     }];
   }));
 
-  return { quotes: quotes.sort((left, right) => left.priceInCents - right.priceInCents), physical };
+  return {
+    quotes: quotes.sort((left, right) => left.priceInCents - right.priceInCents),
+    physical,
+    merchandiseInCents: input.merchandiseInCents,
+    minimumOrderInCents: quotes.length ? null : minimumOrderInCents,
+  };
 }

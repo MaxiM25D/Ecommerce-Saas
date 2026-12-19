@@ -79,6 +79,7 @@ export type PublicStore = {
       estimatedDays: number | null;
       estimatedDaysMin: number | null;
       estimatedDaysMax: number | null;
+      minimumOrderInCents?: number | null;
       freeShippingThresholdInCents: number | null;
       carrierCode: string | null;
       carrierName: string | null;

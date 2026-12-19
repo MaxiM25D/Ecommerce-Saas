@@ -61,3 +61,48 @@ test("distingue gratis de precio a convenir", () => {
   assert.equal(result.quotes.find(({ id }) => id === "free")?.requiresCoordination, false);
   assert.equal(result.quotes.find(({ id }) => id === "agree")?.requiresCoordination, true);
 });
+
+test("informa la compra mínima del método elegible de la zona y cotiza al alcanzarla", () => {
+  const input = {
+    zones: [
+      zone(),
+      zone({ id: "local", provinces: ["La Rioja"], methods: [
+        method({ id: "excluded", minimumOrderInCents: 1_000_000, excludedProductIds: [completeLine.productId] }),
+        method({ id: "standard", minimumOrderInCents: 2_000_000 }),
+        method({ id: "express", minimumOrderInCents: 3_000_000 }),
+      ] }),
+    ],
+    lines: [completeLine], destination, merchandiseInCents: 800_000,
+  };
+  const below = calculateShippingQuotes(input);
+  assert.equal(below.quotes.length, 0);
+  assert.equal(below.minimumOrderInCents, 2_000_000);
+  assert.equal(below.merchandiseInCents, 800_000);
+
+  const atMinimum = calculateShippingQuotes({ ...input, merchandiseInCents: 2_000_000 });
+  assert.deepEqual(atMinimum.quotes.map(({ id }) => id), ["standard"]);
+  assert.equal(atMinimum.minimumOrderInCents, null);
+});
+
+test("informa el primer tramo válido de una tabla de envío por importe", () => {
+  const input = {
+    zones: [zone({ methods: [method({
+      pricingType: "ORDER_TOTAL_TABLE", minimumOrderInCents: 1_000_000,
+      rateRules: [
+        { from: 800_000, to: 900_000, priceInCents: 200_000 },
+        { from: 1_200_000, to: null, priceInCents: 100_000 },
+      ],
+    })] })],
+    lines: [completeLine], destination, merchandiseInCents: 950_000,
+  };
+  assert.equal(calculateShippingQuotes(input).minimumOrderInCents, 1_200_000);
+});
+
+test("permite envíos pagos por debajo del umbral de envío gratis", () => {
+  const result = calculateShippingQuotes({
+    zones: [zone({ methods: [method({ freeShippingThresholdInCents: 2_000_000 })] })],
+    lines: [completeLine], destination, merchandiseInCents: 800_000,
+  });
+  assert.equal(result.quotes[0]?.priceInCents, 500_000);
+  assert.equal(result.minimumOrderInCents, null);
+});

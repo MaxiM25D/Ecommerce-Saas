@@ -41,6 +41,12 @@ type ShippingQuote = {
   missingPhysicalData: boolean;
 };
 
+type ShippingQuoteResult = {
+  quotes: ShippingQuote[];
+  merchandiseInCents?: number;
+  minimumOrderInCents?: number | null;
+};
+
 export function CheckoutPage({ slug }: { slug: string }) {
   const [store, setStore] = useState<PublicStore | null>(null);
   const [error, setError] = useState("");
@@ -81,7 +87,11 @@ function Checkout({ store }: { store: PublicStore }) {
   const [result, setResult] = useState<CheckoutResult | null>(null);
   const [couponCode, setCouponCode] = useState("");
   const [discountInCents, setDiscountInCents] = useState(0);
-  const deliveryAvailable = store.shippingZones.some((zone) => zone.methods.length > 0);
+  const deliveryMethods = store.shippingZones.flatMap(({ methods }) => methods);
+  const deliveryAvailable = deliveryMethods.length > 0;
+  const storeDeliveryMinimum = deliveryAvailable
+    ? Math.min(...deliveryMethods.map((method) => method.minimumOrderInCents ?? 0))
+    : 0;
   const [shippingMethodId, setShippingMethodId] = useState("");
   const [fulfillmentType, setFulfillmentType] = useState<"DELIVERY" | "PICKUP">(
     deliveryAvailable ? "DELIVERY" : pickupLocations.length > 0 ? "PICKUP" : "DELIVERY",
@@ -93,9 +103,11 @@ function Checkout({ store }: { store: PublicStore }) {
   const [apartment, setApartment] = useState("");
   const [city, setCity] = useState("");
   const [province, setProvince] = useState("");
-  const [shippingQuotes, setShippingQuotes] = useState<ShippingQuote[]>([]);
-  const [shippingQuoteLoading, setShippingQuoteLoading] = useState(false);
-  const [shippingQuoteError, setShippingQuoteError] = useState("");
+  const [quoteResponse, setQuoteResponse] = useState<{
+    request: string;
+    result?: ShippingQuoteResult;
+    error?: string;
+  } | null>(null);
   const [savedCartEmail, setSavedCartEmail] = useState("");
   const [customer, setCustomer] = useState<StorefrontCustomer | null>(null);
   const [customerSessionToken, setCustomerSessionToken] = useState("");
@@ -107,16 +119,12 @@ function Checkout({ store }: { store: PublicStore }) {
         : "CASH",
   );
   const currency = store.settings?.currency ?? "ARS";
-  const selectedShippingMethod = shippingQuotes.find(({ id }) => id === shippingMethodId);
   const shippingAddress = [
     [street, streetNumber].filter(Boolean).join(" "),
     apartment,
     city,
     province,
   ].filter(Boolean).join(", ");
-  const shippingInCents = fulfillmentType === "DELIVERY"
-    ? selectedShippingMethod?.priceInCents ?? 0
-    : 0;
   const paymentDiscountInCents = Math.min(
     subtotalInCents,
     cartPaymentDiscount(items, paymentMethod, store.settings, discountInCents > 0),
@@ -125,10 +133,28 @@ function Checkout({ store }: { store: PublicStore }) {
     discountInCents,
     Math.max(0, subtotalInCents - paymentDiscountInCents),
   );
-  const finalTotalInCents = Math.max(
-    0,
-    subtotalInCents - appliedCouponDiscountInCents - paymentDiscountInCents + shippingInCents,
-  );
+  const totalDiscountInCents = appliedCouponDiscountInCents + paymentDiscountInCents;
+  const merchandiseInCents = subtotalInCents - totalDiscountInCents;
+  const quoteRequest = deliveryAvailable && fulfillmentType === "DELIVERY"
+    && postalCode.trim() && city.trim() && province.trim() && items.length > 0
+    ? JSON.stringify({
+      destination: { countryCode: "AR", province, city, postalCode },
+      items: items.map((item) => ({
+        productId: item.id,
+        variantId: item.selectedVariant?.id ?? null,
+        quantity: item.quantity,
+      })),
+      discountInCents: totalDiscountInCents,
+    })
+    : null;
+  const currentQuote = quoteResponse?.request === quoteRequest ? quoteResponse : null;
+  const shippingQuotes = currentQuote?.result?.quotes ?? [];
+  const shippingQuoteLoading = Boolean(quoteRequest && !currentQuote);
+  const shippingQuoteError = currentQuote?.error;
+  const destinationDeliveryMinimum = currentQuote?.result?.minimumOrderInCents;
+  const selectedShippingMethod = shippingQuotes.find(({ id }) => id === shippingMethodId);
+  const shippingInCents = selectedShippingMethod?.priceInCents ?? 0;
+  const finalTotalInCents = merchandiseInCents + shippingInCents;
 
   useEffect(() => {
     const storageKey = `infinityshop:customer:${store.slug}`;
@@ -149,66 +175,33 @@ function Checkout({ store }: { store: PublicStore }) {
   }, [store.slug]);
 
   useEffect(() => {
-    if (fulfillmentType !== "DELIVERY" || !postalCode.trim() || !province.trim() || !city.trim() || items.length === 0) {
-      return;
-    }
-    let active = true;
+    if (!quoteRequest) return;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setShippingQuoteLoading(true);
-      setShippingQuoteError("");
-      apiRequest<{ quotes: ShippingQuote[] }>(`/storefront/${store.slug}/shipping-quotes`, {
+      apiRequest<ShippingQuoteResult>(`/storefront/${store.slug}/shipping-quotes`, {
         method: "POST",
-        body: JSON.stringify({
-          destination: { countryCode: "AR", province, city, postalCode },
-          items: items.map((item) => ({
-            productId: item.id,
-            variantId: item.selectedVariant?.id ?? null,
-            quantity: item.quantity,
-          })),
-          discountInCents: appliedCouponDiscountInCents + paymentDiscountInCents,
-        }),
+        body: quoteRequest,
+        signal: controller.signal,
       })
-        .then(({ quotes }) => {
-          if (!active) return;
-          setShippingQuotes(quotes);
-          setShippingMethodId((current) => quotes.some(({ id }) => id === current) ? current : quotes[0]?.id ?? "");
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          setQuoteResponse({ request: quoteRequest, result });
+          setShippingMethodId((current) => result.quotes.some(({ id }) => id === current) ? current : result.quotes[0]?.id ?? "");
         })
         .catch((caught) => {
-          if (!active) return;
-          setShippingQuotes([]);
+          if (controller.signal.aborted) return;
           setShippingMethodId("");
-          setShippingQuoteError(caught instanceof ApiError ? caught.message : "No pudimos calcular el envío.");
-        })
-        .finally(() => {
-          if (active) setShippingQuoteLoading(false);
+          setQuoteResponse({
+            request: quoteRequest,
+            error: caught instanceof ApiError ? caught.message : "No pudimos calcular el envío.",
+          });
         });
     }, 350);
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [appliedCouponDiscountInCents, city, fulfillmentType, items, paymentDiscountInCents, postalCode, province, store.slug]);
-
-  function updatePostalCode(value: string) {
-    setPostalCode(value);
-    setShippingQuotes([]);
-    setShippingMethodId("");
-    setShippingQuoteError("");
-  }
-
-  function updateCity(value: string) {
-    setCity(value);
-    setShippingQuotes([]);
-    setShippingMethodId("");
-    setShippingQuoteError("");
-  }
-
-  function updateProvince(value: string) {
-    setProvince(value);
-    setShippingQuotes([]);
-    setShippingMethodId("");
-    setShippingQuoteError("");
-  }
+  }, [quoteRequest, store.slug]);
 
   async function applyCoupon() {
     setError("");
@@ -248,7 +241,7 @@ function Checkout({ store }: { store: PublicStore }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (items.length === 0) return;
+    if (items.length === 0 || (fulfillmentType === "DELIVERY" && !selectedShippingMethod)) return;
     setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
@@ -286,7 +279,7 @@ function Checkout({ store }: { store: PublicStore }) {
             })),
             paymentMethod,
             couponCode: couponCode || null,
-            shippingMethodId: shippingMethodId || null,
+            shippingMethodId: selectedShippingMethod?.id ?? null,
             fulfillmentType,
             pickupLocationId: fulfillmentType === "PICKUP" ? pickupLocationId : null,
           }),
@@ -397,19 +390,22 @@ function Checkout({ store }: { store: PublicStore }) {
               <FormCard description="Elegí la alternativa que te resulte más cómoda." step="02" title="Cómo querés recibir tu compra">
                 <div className="space-y-4">
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <button className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${fulfillmentType === "DELIVERY" ? "border-stone-950 bg-stone-50" : "border-stone-200 bg-white"}`} disabled={!deliveryAvailable} onClick={() => { setFulfillmentType("DELIVERY"); if (paymentMethod === "CASH") setPaymentMethod(store.paymentMethods.mercadoPago ? "MERCADO_PAGO" : "BANK_TRANSFER"); setPickupLocationId(""); setShippingMethodId((current) => shippingQuotes.some(({ id }) => id === current) ? current : shippingQuotes[0]?.id ?? ""); }} type="button"><Truck className="mt-0.5 shrink-0" size={20} /><span><strong className="block text-sm">Envío a domicilio</strong><span className="mt-1 block text-xs leading-5 text-stone-500">{deliveryAvailable ? "Consultá opciones, precio y plazo antes de pagar." : "La tienda todavía no configuró entregas a domicilio."}</span></span></button>
-                    {pickupLocations.length > 0 && <button className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${fulfillmentType === "PICKUP" ? "border-stone-950 bg-stone-50" : "border-stone-200 bg-white"}`} onClick={() => { setFulfillmentType("PICKUP"); if (!store.paymentMethods.mercadoPago && !store.paymentMethods.bankTransfer && store.paymentMethods.cashOnPickup) setPaymentMethod("CASH"); setShippingMethodId(""); setShippingQuotes([]); setShippingQuoteError(""); setPickupLocationId(pickupLocations[0]?.id ?? ""); }} type="button"><Store className="mt-0.5 shrink-0" size={20} /><span><strong className="block text-sm">Retiro en local</strong><span className="mt-1 block text-xs leading-5 text-stone-500">Sin costo de envío. Te avisamos cuando esté listo.</span></span></button>}
+                    <button className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${fulfillmentType === "DELIVERY" ? "border-stone-950 bg-stone-50" : "border-stone-200 bg-white"}`} disabled={!deliveryAvailable} onClick={() => { setFulfillmentType("DELIVERY"); if (paymentMethod === "CASH") setPaymentMethod(store.paymentMethods.mercadoPago ? "MERCADO_PAGO" : "BANK_TRANSFER"); setPickupLocationId(""); }} type="button"><Truck className="mt-0.5 shrink-0" size={20} /><span><strong className="block text-sm">Envío a domicilio</strong><span className="mt-1 block text-xs leading-5 text-stone-500">{deliveryAvailable ? "Consultá opciones, precio y plazo antes de pagar." : "La tienda todavía no configuró entregas a domicilio."}</span></span></button>
+                    {pickupLocations.length > 0 && <button className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${fulfillmentType === "PICKUP" ? "border-stone-950 bg-stone-50" : "border-stone-200 bg-white"}`} onClick={() => { setFulfillmentType("PICKUP"); if (!store.paymentMethods.mercadoPago && !store.paymentMethods.bankTransfer && store.paymentMethods.cashOnPickup) setPaymentMethod("CASH"); setShippingMethodId(""); setQuoteResponse(null); setPickupLocationId(pickupLocations[0]?.id ?? ""); }} type="button"><Store className="mt-0.5 shrink-0" size={20} /><span><strong className="block text-sm">Retiro en local</strong><span className="mt-1 block text-xs leading-5 text-stone-500">Sin costo de envío. Te avisamos cuando esté listo.</span></span></button>}
                   </div>
+                  {!currentQuote?.result && storeDeliveryMinimum > merchandiseInCents && (
+                    <DeliveryMinimumNotice currency={currency} minimumInCents={storeDeliveryMinimum} merchandiseInCents={merchandiseInCents} />
+                  )}
                   {fulfillmentType === "DELIVERY" ? <>
                     <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(7rem,1fr)]">
-                      <CheckoutField label="Calle" name="street" onChange={setStreet} placeholder="Ej. Av. Corrientes" required />
-                      <CheckoutField label="Número" name="streetNumber" onChange={setStreetNumber} placeholder="1234" required />
+                      <CheckoutField defaultValue={street} label="Calle" name="street" onChange={setStreet} placeholder="Ej. Av. Corrientes" required />
+                      <CheckoutField defaultValue={streetNumber} label="Número" name="streetNumber" onChange={setStreetNumber} placeholder="1234" required />
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <CheckoutField label="Piso / departamento (opcional)" name="apartment" onChange={setApartment} placeholder="Ej. 4° B" required={false} />
-                      <CheckoutField label="Código postal" name="postalCode" onChange={updatePostalCode} placeholder="Ej. 1425" required />
-                      <CheckoutField label="Localidad" name="city" onChange={updateCity} placeholder="Ej. Palermo" required />
-                      <CheckoutField label="Provincia" name="province" onChange={updateProvince} placeholder="Ej. Buenos Aires" required />
+                      <CheckoutField defaultValue={apartment} label="Piso / departamento (opcional)" name="apartment" onChange={setApartment} placeholder="Ej. 4° B" required={false} />
+                      <CheckoutField defaultValue={postalCode} label="Código postal" name="postalCode" onChange={setPostalCode} placeholder="Ej. 1425" required />
+                      <CheckoutField defaultValue={city} label="Localidad" name="city" onChange={setCity} placeholder="Ej. Palermo" required />
+                      <CheckoutField defaultValue={province} label="Provincia" name="province" onChange={setProvince} placeholder="Ej. Buenos Aires" required />
                     </div>
                     {postalCode && !/^(?:[A-Z]\d{4}[A-Z]{3}|\d{4})$/i.test(postalCode.replace(/\s+/g, "")) && <p className="text-xs text-red-700">Usá un código postal de 4 dígitos o un CPA completo, por ejemplo 1425 o C1425ABC.</p>}
                   </> : <div className="space-y-3">
@@ -438,10 +434,19 @@ function Checkout({ store }: { store: PublicStore }) {
                     })}
                   </div>
                   {shippingQuoteError && <p className="mt-3 text-sm text-red-700">{shippingQuoteError}</p>}
-                  {postalCode.trim() && city.trim() && province.trim() && !shippingQuoteLoading && !shippingQuoteError && shippingQuotes.length === 0 && (
-                    <p className="mt-3 text-sm text-red-700">
-                      No encontramos envíos disponibles para ese destino y este carrito. Revisá los datos o consultale al vendedor.
-                    </p>
+                  {currentQuote?.result && shippingQuotes.length === 0 && (
+                    destinationDeliveryMinimum != null ? (
+                      <DeliveryMinimumNotice
+                        currency={currency}
+                        merchandiseInCents={currentQuote.result.merchandiseInCents ?? merchandiseInCents}
+                        minimumInCents={destinationDeliveryMinimum}
+                        forDestination
+                      />
+                    ) : (
+                      <p className="mt-3 text-sm text-red-700">
+                        No encontramos envíos disponibles para ese destino y este carrito. Revisá los datos o consultale al vendedor.
+                      </p>
+                    )
                   )}
                 </FormCard>
               )}
@@ -597,6 +602,27 @@ function FormCard({
     </div>
   );
 }
+function DeliveryMinimumNotice({
+  currency,
+  forDestination = false,
+  merchandiseInCents,
+  minimumInCents,
+}: {
+  currency: string;
+  forDestination?: boolean;
+  merchandiseInCents: number;
+  minimumInCents: number;
+}) {
+  return (
+    <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950" role="status">
+      {forDestination ? "Envío a domicilio en tu zona desde" : "Envío a domicilio desde"}{" "}
+      <strong>{formatMoney(minimumInCents, currency)}</strong>.
+      Te faltan <strong>{formatMoney(minimumInCents - merchandiseInCents, currency)}</strong>{" "}
+      en productos después de descuentos para habilitarlo.
+    </p>
+  );
+}
+
 function TextArea({
   label,
   name,

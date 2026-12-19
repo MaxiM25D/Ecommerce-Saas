@@ -38,6 +38,7 @@ import {
 } from "../../services/account-tokens.js";
 import { requireCustomerSession } from "../../services/customer-auth.js";
 import { calculateShippingQuotes } from "../../services/shipping-quotes.js";
+import { formatNotificationTotal } from "../../services/notification-format.js";
 import { applyPaymentPricing } from "../../services/payment-pricing.js";
 import { productInStock, registerRestockRequest } from "../../services/stock-alerts.js";
 import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt } from "../../services/purchase-receipts.js";
@@ -203,6 +204,7 @@ storefrontRouter.get("/:slug", async (request, response) => {
               estimatedDays: true,
               estimatedDaysMin: true,
               estimatedDaysMax: true,
+              minimumOrderInCents: true,
               freeShippingThresholdInCents: true,
               carrierCode: true,
               carrierName: true,
@@ -615,6 +617,7 @@ storefrontRouter.get(
                 estimatedDays: true,
                 estimatedDaysMin: true,
                 estimatedDaysMax: true,
+                minimumOrderInCents: true,
                 freeShippingThresholdInCents: true,
                 carrierCode: true,
                 carrierName: true,
@@ -1155,7 +1158,14 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
           merchandiseInCents: merchandiseAfterDiscount,
         }) : null;
         const selectedShippingQuote = shippingQuoteResult?.quotes.find(({ id }) => id === shipping?.id) ?? null;
-        if (shipping && !selectedShippingQuote) throw new HttpError(409, "El método de envío no está disponible para este carrito, localidad o código postal");
+        if (shipping && !selectedShippingQuote) {
+          const minimum = shippingQuoteResult?.minimumOrderInCents;
+          if (minimum) {
+            const currency = tenant.settings?.currency ?? "ARS";
+            throw new HttpError(409, `Para el envío a domicilio, la compra mínima es de ${formatNotificationTotal(minimum, currency)}. Te faltan ${formatNotificationTotal(minimum - merchandiseAfterDiscount, currency)} en productos después de descuentos.`);
+          }
+          throw new HttpError(409, "El método de envío no está disponible para este carrito, localidad o código postal");
+        }
         const shippingInCents = input.fulfillmentType === "DELIVERY"
           ? selectedShippingQuote?.priceInCents ?? 0
           : 0;
