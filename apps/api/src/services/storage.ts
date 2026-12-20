@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { v2 as cloudinary } from "cloudinary";
 
 import { environment } from "../config.js";
+import { HttpError } from "../errors.js";
 
 const publicRoot = resolve(environment.PUBLIC_UPLOAD_DIR);
 const privateRoot = resolve(environment.PRIVATE_UPLOAD_DIR);
@@ -93,6 +94,15 @@ export type StoredReceipt = {
   mimeType: string;
   sizeInBytes: number;
 };
+
+export function assertReceiptFileSignature(file: Express.Multer.File) {
+  const head = file.buffer;
+  const matches = file.mimetype === "application/pdf" ? head.subarray(0, 5).equals(Buffer.from("%PDF-"))
+    : file.mimetype === "image/png" ? head.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+      : file.mimetype === "image/jpeg" ? head.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))
+        : file.mimetype === "image/webp" && head.subarray(0, 4).toString() === "RIFF" && head.subarray(8, 12).toString() === "WEBP";
+  if (!matches) throw new HttpError(400, "El contenido del comprobante no coincide con su formato");
+}
 
 export async function uploadReceiptFile(
   file: Express.Multer.File,

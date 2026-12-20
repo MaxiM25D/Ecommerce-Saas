@@ -11,7 +11,7 @@ import {
 } from "../modules/billing/transfer-schemas.js";
 import { addBillingMonth, daysUntilBillingDate, subscriptionExpiry, transferReviewDeadline } from "./billing-dates.js";
 import { openTransferStatuses, withBillingLock } from "./billing-lock.js";
-import { deleteStoredReceipt, uploadReceiptFile } from "./storage.js";
+import { assertReceiptFileSignature, deleteStoredReceipt, uploadReceiptFile } from "./storage.js";
 
 const accountId = "platform";
 const openWhere = { in: [...openTransferStatuses] };
@@ -116,15 +116,6 @@ export function cancelSaasTransfer(tenantId: string, id: string) {
   });
 }
 
-function checkFileSignature(file: Express.Multer.File) {
-  const head = file.buffer;
-  const matches = file.mimetype === "application/pdf" ? head.subarray(0, 5).equals(Buffer.from("%PDF-"))
-    : file.mimetype === "image/png" ? head.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
-      : file.mimetype === "image/jpeg" ? head.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))
-        : file.mimetype === "image/webp" && head.subarray(0, 4).toString() === "RIFF" && head.subarray(8, 12).toString() === "WEBP";
-  if (!matches) throw new HttpError(400, "El contenido del comprobante no coincide con su formato");
-}
-
 function assertSameRenewal(payment: SaasTransferPaymentModel, subscription: Parameters<typeof subscriptionExpiry>[0] & Parameters<typeof hasAutomaticBilling>[0]) {
   if (hasAutomaticBilling(subscription)) throw new HttpError(409, "La tienda tiene otro medio de renovación vinculado");
   if (subscriptionExpiry(subscription)?.getTime() !== payment.originalPeriodTo?.getTime()) {
@@ -133,7 +124,7 @@ function assertSameRenewal(payment: SaasTransferPaymentModel, subscription: Para
 }
 
 export async function submitSaasTransferProof(tenantId: string, id: string, operation: string, file: Express.Multer.File) {
-  checkFileSignature(file);
+  assertReceiptFileSignature(file);
   const current = await database.saasTransferPayment.findFirst({ where: { id, tenantId } });
   if (!current) throw new HttpError(404, "Solicitud de transferencia no encontrada");
   assertAwaitingProof(current.status);

@@ -9,6 +9,7 @@ import { HttpError } from "../../errors.js";
 import { getBillingOverview } from "../../services/saas-billing.js";
 import { dispatchTenantNotification } from "../../services/notifications.js";
 import { formatNotificationTotal } from "../../services/notification-format.js";
+import { orderReceiptUpload, saveOrderTransferReceipt } from "../../services/order-transfer-receipts.js";
 import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt, whatsappRecipient } from "../../services/purchase-receipts.js";
 import { hashOpaqueToken } from "../../services/secret-vault.js";
 import { nextCategorySku } from "../../services/product-skus.js";
@@ -808,9 +809,9 @@ const paymentTransitions: Record<string, string[]> = {
 };
 
 adminRouter.patch("/orders/:id", canManage, async (request, response) => {
-  const { tenant } = getAuthContext(request);
+  const { tenant, user } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
-  const input = updateOrderSchema.parse(request.body);
+  const { confirmWithoutReceipt, ...input } = updateOrderSchema.parse(request.body);
 
   const order = await database.$transaction(async (transaction) => {
     await transaction.$queryRaw`SELECT id FROM "Order" WHERE id = ${id} AND "tenantId" = ${tenant.id} FOR UPDATE`;
@@ -825,6 +826,8 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
     const paymentBecameApproved =
       input.paymentStatus === "APPROVED" &&
       current.paymentStatus !== "APPROVED";
+    const transfer = current.paymentMethod === "BANK_TRANSFER";
+    const transferConfirmed = transfer && paymentBecameApproved;
     const cashPickup = current.paymentMethod === "CASH" && current.fulfillmentType === "PICKUP";
     const cashDue = cashPickup && current.paymentStatus === "PENDING";
     const cashPickupCancelled = cashDue && input.status === "CANCELLED";
@@ -858,13 +861,6 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
         409,
         "Los pagos de Mercado Pago se actualizan únicamente mediante su webhook firmado",
       );
-    }
-    if (
-      input.paymentStatus === "APPROVED" &&
-      current.paymentMethod === "BANK_TRANSFER" &&
-      !current.paymentReceipt
-    ) {
-      throw new HttpError(409, "El cliente todavía no adjuntó un comprobante");
     }
     if (cashPickup && paymentBecameApproved && (current.status !== "READY_FOR_PICKUP" || input.status !== "PICKED_UP")) {
       throw new HttpError(409, "Registrá el cobro en efectivo al confirmar el retiro");
@@ -932,6 +928,9 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
     if (paymentBecameApproved && (current.status === "CANCELLED" || nextStatus === "CANCELLED" || current.stockStatus === "RELEASED")) {
       throw new HttpError(409, "El pedido cancelado ya no se puede cobrar");
     }
+    if (transferConfirmed && !current.paymentReceipt && !confirmWithoutReceipt) {
+      throw new HttpError(409, "Confirmá que verificaste la acreditación y que aprobás la transferencia sin comprobante adjunto");
+    }
     const pickupBecameReady = nextStatus === "READY_FOR_PICKUP" && current.status !== "READY_FOR_PICKUP";
     const data = {
       ...input,
@@ -975,9 +974,9 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
         data: { deliveredAt: new Date() },
       });
     }
-    if (cashPickup && updated.paymentStatus !== current.paymentStatus) {
+    if ((cashPickup || transfer) && updated.paymentStatus !== current.paymentStatus) {
       await transaction.paymentAttempt.updateMany({
-        where: { tenantId: tenant.id, orderId: id, provider: "CASH" },
+        where: { tenantId: tenant.id, orderId: id, provider: current.paymentMethod },
         data: { status: updated.paymentStatus },
       });
     }
@@ -1010,14 +1009,17 @@ adminRouter.patch("/orders/:id", canManage, async (request, response) => {
         ].filter((line): line is string => Boolean(line)),
       }, transaction);
     }
-    if (nextStatus && nextStatus !== current.status) {
+    if (transferConfirmed || (nextStatus && nextStatus !== current.status)) {
+      const note = transferConfirmed
+        ? (current.paymentReceipt ? "Transferencia confirmada con comprobante adjunto" : "Transferencia confirmada sin comprobante adjunto")
+        : cashPickup && nextStatus === "PICKED_UP" && paymentBecameApproved ? "Pago en efectivo recibido al retirar" : undefined;
       await transaction.orderStatusHistory.create({
         data: {
           tenantId: tenant.id,
           orderId: id,
-          status: nextStatus,
-          changedByUserId: getAuthContext(request).user.id,
-          ...(cashPickup && nextStatus === "PICKED_UP" && paymentBecameApproved ? { note: "Pago en efectivo recibido al retirar" } : {}),
+          status: updated.status,
+          changedByUserId: user.id,
+          note,
         },
       });
       return transaction.order.findUniqueOrThrow({
@@ -1086,6 +1088,18 @@ adminRouter.post("/orders/:id/purchase-receipt/share", async (request, response)
   response.status(201).json({ whatsappUrl: whatsappUrl.toString() });
 });
 
+adminRouter.post("/orders/:id/receipt", canManage, orderReceiptUpload.single("receipt"), async (request, response) => {
+  const { tenant, user } = getAuthContext(request);
+  const id = resourceIdSchema.parse(request.params.id);
+  const order = await database.order.findUnique({
+    where: { tenantId_id: { id, tenantId: tenant.id } },
+    include: { paymentReceipt: true },
+  });
+  if (!order) throw new HttpError(404, "Pedido no encontrado");
+  if (!request.file) throw new HttpError(400, "Adjuntá un comprobante");
+  response.json(await saveOrderTransferReceipt(order, request.file, user.id));
+});
+
 adminRouter.get("/orders/:id/receipt", canManage, async (request, response) => {
   const { tenant } = getAuthContext(request);
   const id = resourceIdSchema.parse(request.params.id);
@@ -1093,6 +1107,7 @@ adminRouter.get("/orders/:id/receipt", canManage, async (request, response) => {
     where: { orderId: id, tenantId: tenant.id },
   });
   if (!receipt) throw new HttpError(404, "El pedido no tiene comprobante");
+  response.setHeader("Cache-Control", "private, no-store");
   const access = getStoredReceiptAccess(receipt);
   if (access.kind === "redirect") {
     response.redirect(access.url);

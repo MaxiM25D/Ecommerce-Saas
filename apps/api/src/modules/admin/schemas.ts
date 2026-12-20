@@ -201,9 +201,10 @@ export const updateOrderSchema = z
     paymentStatus: z
       .enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED", "REFUNDED"])
       .optional(),
+    confirmWithoutReceipt: z.boolean().optional(),
   })
   .strict()
-  .refine((input) => Object.keys(input).length > 0, "Enviá al menos un estado");
+  .refine((input) => Boolean(input.status || input.paymentStatus), "Enviá al menos un estado");
 
 export const updateOrderContactSchema = z
   .object({ email: z.email().trim().toLowerCase().max(254) })

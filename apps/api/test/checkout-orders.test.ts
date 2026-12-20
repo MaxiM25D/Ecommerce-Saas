@@ -8,6 +8,7 @@ import request from "supertest";
 import { app } from "../src/app.js";
 import { database } from "../src/database.js";
 import { processPendingNotifications } from "../src/services/notifications.js";
+import { deleteStoredReceipt } from "../src/services/storage.js";
 
 const slug = "checkout-orders-test";
 const otherSlug = "checkout-orders-other";
@@ -26,6 +27,8 @@ async function cleanup(): Promise<void> {
     where: { slug: { in: [slug, otherSlug] } },
     select: { id: true },
   });
+  const receipts = await database.paymentReceipt.findMany({ where: { tenantId: { in: tenants.map(({ id }) => id) } } });
+  await Promise.all(receipts.map((receipt) => deleteStoredReceipt(receipt)));
   await database.orderItem.deleteMany({
     where: { tenantId: { in: tenants.map(({ id }) => id) } },
   });
@@ -187,20 +190,17 @@ test("stock insuficiente revierte el pedido completo", async () => {
 test("el panel administra estados y una cancelación repone stock una sola vez", async () => {
   assert.equal((await otherAgent.get(`/api/admin/orders/${orderId}`)).status, 404);
   assert.equal((await ownerAgent.patch(`/api/admin/orders/${orderId}`).send({ status: "DELIVERED" })).status, 409);
-  assert.equal((await ownerAgent.patch(`/api/admin/orders/${orderId}`).send({ paymentStatus: "APPROVED" })).status, 409);
 
   const order = await database.order.findUniqueOrThrow({ where: { id: orderId } });
-  await database.paymentReceipt.create({
-    data: {
-      tenantId: order.tenantId,
-      orderId,
-      storageProvider: "LOCAL",
-      storageKey: "test/receipt.pdf",
-      originalName: "comprobante.pdf",
-      mimeType: "application/pdf",
-      sizeInBytes: 100,
-    },
-  });
+  const pdf = Buffer.from(await (await PDFDocument.create()).save());
+  const proof = { filename: "whatsapp.pdf", contentType: "application/pdf" };
+  const uploadPath = `/api/admin/orders/${orderId}/receipt`;
+  await otherAgent.post(uploadPath).attach("receipt", pdf, proof).expect(404);
+  await ownerAgent.post(uploadPath).attach("receipt", Buffer.from("invalid"), proof).expect(400);
+  const uploaded = await ownerAgent.post(uploadPath).attach("receipt", pdf, proof).expect(200);
+  assert.equal(uploaded.body.receipt.originalName, proof.filename);
+  assert.equal(uploaded.body.history.note, "Comprobante de transferencia adjuntado por la tienda");
+  assert.deepEqual((await ownerAgent.get(uploadPath).expect(200)).body, pdf);
 
   const confirmed = await ownerAgent.patch(`/api/admin/orders/${orderId}`).send({
     status: "CONFIRMED",
@@ -209,6 +209,7 @@ test("el panel administra estados y una cancelación repone stock una sola vez",
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.body.order.status, "CONFIRMED");
   assert.equal(confirmed.body.order.paymentStatus, "APPROVED");
+  assert.ok(confirmed.body.order.statusHistory.some(({ note }: { note: string }) => note === "Transferencia confirmada con comprobante adjunto"));
   await ownerAgent.get(`/api/admin/orders/${orderId}/purchase-receipt`).expect(200).expect("Content-Type", /application\/pdf/);
   assert.equal(
     await database.notificationLog.count({
@@ -227,6 +228,46 @@ test("el panel administra estados y una cancelación repone stock una sola vez",
   ]);
   assert.ok(cancellations.every(({ status }) => status === 200));
   assert.equal((await database.product.findUniqueOrThrow({ where: { id: productId } })).stock, 5);
+});
+
+test("la tienda confirma una transferencia acreditada sin comprobante y sigue preparando el pedido", async () => {
+  const checkout = await request(app).post(`/api/storefront/${slug}/orders`).send({
+    customer: {
+      email: "sin-comprobante@checkout.test", firstName: "María", lastName: "Cliente", phone: "1155551212",
+      street: "Av. Siempre Viva", streetNumber: "742", city: "Springfield", province: "Buenos Aires", postalCode: "1000",
+    },
+    items: [{ productId, quantity: 1 }], paymentMethod: "BANK_TRANSFER", shippingMethodId,
+  }).expect(201);
+  const id = checkout.body.order.id;
+  const path = `/api/admin/orders/${id}`;
+  const approval = { paymentStatus: "APPROVED", confirmWithoutReceipt: true };
+  await otherAgent.patch(path).send(approval).expect(404);
+  await database.order.update({ where: { id }, data: { stockExpiresAt: new Date(Date.now() - 1000) } });
+  await ownerAgent.patch(path).send(approval).expect(409);
+  await database.order.update({ where: { id }, data: { stockExpiresAt: new Date(Date.now() + 60_000) } });
+
+  const missingConsent = await ownerAgent.patch(path).send({ paymentStatus: "APPROVED" }).expect(409);
+  assert.match(missingConsent.body.message, /sin comprobante adjunto/);
+  assert.equal((await database.order.findUniqueOrThrow({ where: { id } })).paymentStatus, "PENDING");
+
+  const approved = await ownerAgent.patch(path).send(approval).expect(200);
+  assert.equal(approved.body.order.status, "CONFIRMED");
+  assert.equal(approved.body.order.stockStatus, "COMMITTED");
+  assert.equal(approved.body.order.paymentReceipt, null);
+  assert.ok(approved.body.order.paidAt);
+  assert.ok(approved.body.order.statusHistory.some(({ note }: { note: string }) => note === "Transferencia confirmada sin comprobante adjunto"));
+  assert.equal((await database.paymentAttempt.findFirstOrThrow({ where: { orderId: id } })).status, "APPROVED");
+  await ownerAgent.patch(path).send({ status: "PREPARING" }).expect(200);
+  await ownerAgent.get(`${path}/purchase-receipt`).expect(200);
+  assert.equal(await database.notificationLog.count({ where: { orderId: id, event: "ORDER_PAID" } }), 1);
+
+  const pdf = Buffer.from(await (await PDFDocument.create()).save());
+  const proof = { filename: "recibido-despues.pdf", contentType: "application/pdf" };
+  await request(app).post(`/api/storefront/${slug}/orders/${id}/receipt`).set("x-order-token", checkout.body.orderToken)
+    .attach("receipt", pdf, proof).expect(409);
+  await ownerAgent.post(`${path}/receipt`).attach("receipt", pdf, proof).expect(200);
+  await ownerAgent.post(`${path}/receipt`).attach("receipt", pdf, proof).expect(409);
+  await ownerAgent.patch(path).send({ status: "CANCELLED" }).expect(200);
 });
 
 test("el vendedor puede corregir el email y reenviar la confirmación", async () => {

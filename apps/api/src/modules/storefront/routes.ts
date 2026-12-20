@@ -3,7 +3,6 @@ import { randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import multer from "multer";
 import type { ProductOrderByWithRelationInput, ProductWhereInput } from "@infinityshop/database";
 
 import { database } from "../../database.js";
@@ -26,10 +25,7 @@ import {
   releaseReservedOrder,
   requirePublicOrder,
 } from "../../services/orders.js";
-import {
-  deleteStoredReceipt,
-  uploadReceiptFile,
-} from "../../services/storage.js";
+import { orderReceiptUpload, saveOrderTransferReceipt } from "../../services/order-transfer-receipts.js";
 import { hashOpaqueToken } from "../../services/secret-vault.js";
 import { dispatchTenantNotification, notifyMerchantOfOrder } from "../../services/notifications.js";
 import {
@@ -135,24 +131,6 @@ storefrontRouter.get("/resolve-domain/:hostname", async (request, response) => {
   });
   if (!domain) throw new HttpError(404, "Dominio no registrado");
   response.json({ slug: domain.tenant.slug });
-});
-
-const receiptUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
-  fileFilter: (_request, file, callback) => {
-    const allowed = [
-      "application/pdf",
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-    ];
-    if (!allowed.includes(file.mimetype))
-      return callback(
-        new HttpError(400, "El comprobante debe ser PDF, JPG, PNG o WEBP"),
-      );
-    callback(null, true);
-  },
 });
 
 const customerAuthLimiter = rateLimit({
@@ -1518,7 +1496,7 @@ storefrontRouter.post(
 
 storefrontRouter.post(
   "/:slug/orders/:orderId/receipt",
-  receiptUpload.single("receipt"),
+  orderReceiptUpload.single("receipt"),
   async (request, response) => {
     const slug = tenantSlug.parse(request.params.slug);
     const tenant = await database.tenant.findFirst({
@@ -1546,20 +1524,7 @@ storefrontRouter.post(
     }
     if (!request.file) throw new HttpError(400, "Adjuntá un comprobante");
 
-    const stored = await uploadReceiptFile(request.file, tenant.id, order.id);
-    try {
-      const receipt = await database.paymentReceipt.upsert({
-        where: { orderId: order.id },
-        update: stored,
-        create: { ...stored, tenantId: tenant.id, orderId: order.id },
-        select: { originalName: true, updatedAt: true },
-      });
-      if (order.paymentReceipt)
-        await deleteStoredReceipt(order.paymentReceipt).catch(() => undefined);
-      response.json({ receipt });
-    } catch (error) {
-      await deleteStoredReceipt(stored).catch(() => undefined);
-      throw error;
-    }
+    const { receipt } = await saveOrderTransferReceipt(order, request.file);
+    response.json({ receipt });
   },
 );

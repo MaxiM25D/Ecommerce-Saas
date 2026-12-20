@@ -62,6 +62,7 @@ export function OrdersView({ role }: { role: Role }) {
   const [selected, setSelected] = useState<OrderDetail | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [receiptFeedback, setReceiptFeedback] = useState<{ orderId: string; message: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -80,7 +81,9 @@ export function OrdersView({ role }: { role: Role }) {
   useEffect(() => {
     if (!selected) return;
     const previous = document.body.style.overflow;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) setSelected(null); };
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector("dialog[open], .infinity-dialog-container")) setSelected(null);
+    };
     document.body.style.overflow = "hidden"; document.addEventListener("keydown", close);
     return () => { document.body.style.overflow = previous; document.removeEventListener("keydown", close); };
   }, [selected]);
@@ -122,7 +125,7 @@ export function OrdersView({ role }: { role: Role }) {
     }
   }
 
-  async function update(body: { status?: string; paymentStatus?: string }) {
+  async function update(body: { status?: string; paymentStatus?: string; confirmWithoutReceipt?: boolean }) {
     if (!selected) return;
     setBusy(true);
     setError("");
@@ -132,12 +135,53 @@ export function OrdersView({ role }: { role: Role }) {
       setSelected({ ...response.order, notificationLogs: response.order.notificationLogs ?? selected.notificationLogs });
       if (body.status === "READY_FOR_PICKUP") setNotice("Pedido marcado como listo para retirar.");
       if (body.status === "PICKED_UP" && body.paymentStatus === "APPROVED") setNotice("Cobro en efectivo y retiro registrados.");
+      if (selected.paymentMethod === "BANK_TRANSFER" && body.paymentStatus === "APPROVED") setNotice("Transferencia confirmada. Ya podés continuar con el pedido.");
       await load();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "No se pudo actualizar el pedido");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function uploadTransferReceipt(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || busy) return;
+    const id = selected.id;
+    const form = event.currentTarget;
+    const body = new FormData(form);
+    setBusy(true);
+    setReceiptFeedback(undefined);
+    try {
+      const { receipt, history } = await apiRequest<{
+        receipt: NonNullable<OrderDetail["paymentReceipt"]>;
+        history: OrderDetail["statusHistory"][number];
+      }>(`/admin/orders/${id}/receipt`, { method: "POST", body });
+      setSelected((current) => current?.id === id ? { ...current, paymentReceipt: receipt, statusHistory: [...current.statusHistory, history] } : current);
+      setOrders((current) => current.map((order) => order.id === id ? { ...order, paymentReceipt: receipt } : order));
+      form.reset();
+      setReceiptFeedback({ orderId: id, message: "Comprobante guardado." });
+    } catch (caught) {
+      setReceiptFeedback({ orderId: id, message: caught instanceof ApiError ? caught.message : "No pudimos adjuntar el comprobante.", error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmTransfer() {
+    if (!selected || busy) return;
+    const withoutReceipt = !selected.paymentReceipt;
+    if (withoutReceipt) {
+      const confirmed = await confirmAction({
+        title: "¿Aprobar la transferencia sin comprobante?",
+        description: `Al aprobar, confirmás que verificaste la acreditación de ${money(selected.totalInCents, selected.currency)} en tu cuenta y asumís la responsabilidad de aprobar el pago sin un comprobante adjunto.`,
+        confirmLabel: "Confirmo y apruebo",
+        cancelLabel: "Volver",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+    await update({ paymentStatus: "APPROVED", ...(withoutReceipt ? { confirmWithoutReceipt: true } : {}) });
   }
 
   async function confirmCashPickup() {
@@ -207,11 +251,39 @@ export function OrdersView({ role }: { role: Role }) {
       return matchesTerm && matchesStatus && matchesPayment;
     });
   }, [orders, search, statusFilter, paymentFilter]);
-  const awaitingReview = orders.filter((order) => order.paymentStatus === "PENDING" &&
-    (order.paymentReceipt || (order.status === "PENDING" && order.paymentMethod === "CASH"))).length;
+  const awaitingReview = orders.filter((order) => order.paymentStatus === "PENDING" && order.status !== "CANCELLED" &&
+    (order.paymentMethod === "BANK_TRANSFER" || (order.status === "PENDING" && order.paymentMethod === "CASH"))).length;
   const preparing = orders.filter((order) => ["CONFIRMED", "PREPARING"].includes(order.status)).length;
   const cashDue = selected?.fulfillmentType === "PICKUP" && selected.paymentMethod === "CASH" && selected.paymentStatus === "PENDING";
   const cashExpired = cashDue && Boolean(selected?.stockExpiresAt && new Date(selected.stockExpiresAt) <= new Date());
+  const transfer = selected?.paymentMethod === "BANK_TRANSFER";
+  const transferPending = transfer && selected.paymentStatus === "PENDING" && selected.status !== "CANCELLED" && selected.stockStatus !== "RELEASED";
+  const transferExpired = transferPending && Boolean(selected.stockExpiresAt && new Date(selected.stockExpiresAt) <= new Date());
+  const canAttachTransfer = canManage && transfer && (
+    (transferPending && !transferExpired && selected.stockStatus === "RESERVED" && ["PENDING", "CONFIRMED", "PREPARING"].includes(selected.status)) ||
+    (selected.paymentStatus === "APPROVED" && selected.stockStatus === "COMMITTED" && selected.status !== "CANCELLED" && !selected.paymentReceipt)
+  );
+  const transferReceipt = selected && (transfer || selected.paymentReceipt) && (
+    <Section title="Comprobante de transferencia">
+      {selected.paymentReceipt ? (
+        <>
+          <p className="break-all text-sm text-stone-500">{selected.paymentReceipt.originalName}</p>
+          {canManage && <a className="mt-3 inline-flex rounded-xl border border-stone-200 px-4 py-2 text-sm font-semibold" href={apiAbsoluteUrl(`/admin/orders/${selected.id}/receipt`)} rel="noreferrer" target="_blank">Ver comprobante ↗</a>}
+        </>
+      ) : <p className="text-sm text-stone-500">Sin comprobante adjunto.</p>}
+      {canAttachTransfer && (
+        <form className="mt-4 space-y-3" key={selected.id} onSubmit={(event) => void uploadTransferReceipt(event)}>
+          <Field label={selected.paymentReceipt ? "Reemplazar comprobante" : "Subir comprobante"} help="Podés adjuntar el archivo que recibiste por WhatsApp. PDF, JPG, PNG o WEBP de hasta 8 MB.">
+            <input accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} name="receipt" required type="file" />
+          </Field>
+          <button className="rounded-xl border border-[#e6dfe8] px-4 py-2.5 text-sm font-semibold text-[#6E3482] disabled:opacity-50" disabled={busy} type="submit">Guardar comprobante</button>
+        </form>
+      )}
+      {receiptFeedback?.orderId === selected.id && (
+        <p className={`mt-3 text-sm ${receiptFeedback.error ? "text-red-700" : "text-emerald-800"}`} role={receiptFeedback.error ? "alert" : "status"}>{receiptFeedback.message}</p>
+      )}
+    </Section>
+  );
 
   return (
     <div className={`${styles.surface} mx-auto max-w-7xl`}>
@@ -308,14 +380,7 @@ export function OrdersView({ role }: { role: Role }) {
             <Section title="Comprobante de compra">
               <PurchaseReceiptActions key={selected.id} order={selected} />
             </Section>
-            {selected.paymentReceipt && (
-              <Section title="Comprobante de transferencia">
-                <p className="text-sm text-stone-500">{selected.paymentReceipt.originalName}</p>
-                <button className="mt-4 rounded-xl border border-stone-200 px-4 py-2.5 text-sm font-semibold" onClick={() => window.open(apiAbsoluteUrl(`/admin/orders/${selected.id}/receipt`), "_blank", "noopener,noreferrer")} type="button">
-                  Ver comprobante ↗
-                </button>
-              </Section>
-            )}
+            {(!canManage || !transferPending) && transferReceipt}
             {selected.shipment && (
               <Section title="Envío">
                 <dl className="grid gap-3 text-sm">
@@ -353,11 +418,17 @@ export function OrdersView({ role }: { role: Role }) {
                     <Action disabled={busy || cashExpired} label="Confirmar pedido en efectivo" onClick={() => void update({ status: "CONFIRMED" })} primary />
                   </>
                 )}
-                {selected.paymentMethod === "BANK_TRANSFER" && selected.paymentStatus === "PENDING" && (
-                  <><Tip title={selected.paymentReceipt ? "Comprobante recibido" : "Esperando comprobante"}>{selected.paymentReceipt ? "Abrilo y compará importe, titular y referencia antes de aprobar. Al aprobar, el stock queda confirmado." : "Todavía no podés aprobar la transferencia. El cliente debe adjuntar primero su comprobante."}</Tip><div className="grid gap-2 sm:grid-cols-2">
-                    <Action disabled={busy || !selected.paymentReceipt} label="Aprobar transferencia" onClick={() => void update({ paymentStatus: "APPROVED" })} primary />
-                    <Action disabled={busy} label="Rechazar comprobante" onClick={() => void update({ paymentStatus: "REJECTED" })} />
-                  </div></>
+                {transferPending && (
+                  <>
+                    <Tip title={transferExpired ? "Reserva vencida" : "Transferencia pendiente"}>
+                      {transferExpired ? "La reserva del pedido venció y el pago no se puede confirmar desde este pedido." : "Verificá la acreditación en tu cuenta antes de aprobar la transferencia."}
+                    </Tip>
+                    <div className={selected.paymentReceipt ? "grid gap-2 sm:grid-cols-2" : "grid gap-2"}>
+                      <Action disabled={busy || transferExpired} label="Aprobar transferencia" onClick={() => void confirmTransfer()} primary />
+                      {selected.paymentReceipt && <Action disabled={busy} label="Rechazar comprobante" onClick={() => void update({ paymentStatus: "REJECTED" })} />}
+                    </div>
+                    {transferReceipt}
+                  </>
                 )}
                 {cashDue && selected.status === "READY_FOR_PICKUP" ? (
                   <Action disabled={busy} label="Confirmar cobro y retiro" onClick={() => void confirmCashPickup()} primary />
