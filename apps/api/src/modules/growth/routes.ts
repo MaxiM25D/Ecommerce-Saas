@@ -53,6 +53,11 @@ const couponSchema = z
     ({ type, value }) => type !== "PERCENTAGE" || value <= 100,
     "El porcentaje no puede superar 100",
   );
+const storewidePromotionSchema = z.object({
+  enabled: z.boolean(),
+  percentage: z.number().int().min(1).max(99),
+}).strict();
+
 const variantSchema = z
   .object({
     productId: idSchema,
@@ -300,7 +305,7 @@ growthRouter.get("/overview", async (request, response) => {
     }),
     database.storeSettings.findUnique({
       where: { tenantId: tenant.id },
-      select: { shippingPolicy: true, returnPolicy: true },
+      select: { shippingPolicy: true, returnPolicy: true, storewideDiscountEnabled: true, storewideDiscountPercentage: true },
     }),
     database.notificationRule.findMany({
       where: { tenantId: tenant.id },
@@ -349,6 +354,10 @@ growthRouter.get("/overview", async (request, response) => {
     features,
     domains: features.includes("CUSTOM_DOMAIN") ? domains : [],
     coupons: features.includes("COUPONS_PROMOTIONS") ? coupons : [],
+    storewidePromotion: {
+      enabled: storeSettings?.storewideDiscountEnabled ?? false,
+      percentage: storeSettings?.storewideDiscountPercentage ?? 20,
+    },
     variants: features.includes("PRODUCT_VARIANTS") ? variants : [],
     shippingZones,
     shippingOrigins,
@@ -501,6 +510,19 @@ growthRouter.delete("/domains/:id", canManage, async (request, response) => {
   });
   if (!deleted.count) throw new HttpError(404, "Dominio no encontrado");
   response.status(204).send();
+});
+
+growthRouter.put("/storewide-promotion", canManage, async (request, response) => {
+  await requireFeature(request, "COUPONS_PROMOTIONS");
+  const { tenant } = getAuthContext(request);
+  const { enabled, percentage } = storewidePromotionSchema.parse(request.body);
+  const promotion = { storewideDiscountEnabled: enabled, storewideDiscountPercentage: percentage };
+  await database.storeSettings.upsert({
+    where: { tenantId: tenant.id },
+    create: { tenantId: tenant.id, ...promotion },
+    update: promotion,
+  });
+  response.json({ storewidePromotion: { enabled, percentage } });
 });
 
 growthRouter.post("/coupons", canManage, async (request, response) => {

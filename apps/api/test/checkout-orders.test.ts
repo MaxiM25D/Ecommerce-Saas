@@ -467,7 +467,7 @@ test("efectivo al retirar aplica el precio especial y permite preparar y entrega
   await request(app).get(sharedPdf.pathname + sharedPdf.search).expect(200).expect("Cache-Control", "private, no-store");
   await database.purchaseReceiptShare.updateMany({ where: { orderId: order.id }, data: { expiresAt: new Date(0) } });
   await request(app).get(sharedPdf.pathname + sharedPdf.search).expect(404);
-  await processPendingNotifications();
+  await processPendingNotifications(100);
   assert.equal((await database.notificationLog.findFirstOrThrow({ where: { orderId: order.id, event: "ORDER_PAID" } })).status, "SENT");
 });
 

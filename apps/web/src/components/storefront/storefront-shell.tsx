@@ -18,6 +18,7 @@ import { useState, type CSSProperties } from "react";
 
 import { ProductImage } from "@/components/product-photo";
 import { CartProvider, useCart } from "./cart-context";
+import { promotionUnitPrice, storewideDiscountPercentage } from "./payment-pricing";
 import { SocialIcon } from "./social-icon";
 import type { PublicStore } from "./types";
 
@@ -244,6 +245,7 @@ function StorefrontChrome({
         onClose={() => setCartOpen(false)}
         open={cartOpen}
         primaryColor={primaryColor}
+        promotionPercentage={storewideDiscountPercentage(store.settings)}
         storeSlug={store.slug}
         whatsappUrl={whatsappUrl}
       />
@@ -256,6 +258,7 @@ function CartDrawer({
   onClose,
   open,
   primaryColor,
+  promotionPercentage,
   storeSlug,
   whatsappUrl,
 }: {
@@ -263,11 +266,13 @@ function CartDrawer({
   onClose: () => void;
   open: boolean;
   primaryColor: string;
+  promotionPercentage: number;
   storeSlug: string;
   whatsappUrl: string;
 }) {
   const { items, itemCount, subtotalInCents, removeItem, setQuantity, clear } = useCart();
   if (!open) return null;
+  const offerSubtotal = items.reduce((total, item) => total + promotionUnitPrice(item.priceInCents, promotionPercentage) * item.quantity, 0);
 
   return (
     <div
@@ -337,7 +342,7 @@ function CartDrawer({
                       </p>
                     )}
                     <p className="mt-1 text-sm text-stone-500">
-                      {formatMoney(item.priceInCents, currency)} c/u
+                      {formatMoney(promotionUnitPrice(item.priceInCents, promotionPercentage), currency)} c/u
                     </p>
                     <div className="mt-3 flex items-center justify-between">
                       <div className="flex items-center rounded-full border border-stone-200">
@@ -382,11 +387,12 @@ function CartDrawer({
               <div className="mb-5 flex items-center justify-between">
                 <span className="text-sm text-stone-500">Subtotal</span>
                 <strong className="text-xl">
-                  {formatMoney(subtotalInCents, currency)}
+                  {formatMoney(offerSubtotal, currency)}
                 </strong>
               </div>
               <p className="mb-4 text-xs leading-5 text-stone-400">
-                El envío y los descuentos se calculan en el checkout.
+                {offerSubtotal < subtotalInCents && <span className="mb-1 block font-semibold text-emerald-800">Incluye la promoción general del {promotionPercentage}%.</span>}
+                El envío y los beneficios por medio de pago se calculan al finalizar la compra.
               </p>
               {whatsappUrl && <a className="mb-4 flex items-center justify-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-5 py-3 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100" href={whatsappUrl} rel="noreferrer" target="_blank"><MessageCircle size={16} /> ¿Tenés una duda? Escribinos</a>}
               <Link

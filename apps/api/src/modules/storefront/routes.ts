@@ -35,7 +35,7 @@ import {
 import { requireCustomerSession } from "../../services/customer-auth.js";
 import { calculateShippingQuotes } from "../../services/shipping-quotes.js";
 import { formatNotificationTotal } from "../../services/notification-format.js";
-import { applyPaymentPricing } from "../../services/payment-pricing.js";
+import { applyPaymentPricing, priceAfterPercentage } from "../../services/payment-pricing.js";
 import { productInStock, registerRestockRequest } from "../../services/stock-alerts.js";
 import { paidSale, purchaseReceiptSelection, sendPurchaseReceipt } from "../../services/purchase-receipts.js";
 
@@ -116,6 +116,8 @@ const publicSettingsSelection = {
   cashOnPickupEnabled: true,
   cashDiscountPercentage: true,
   paymentDiscountsCombinableWithCoupons: true,
+  storewideDiscountEnabled: true,
+  storewideDiscountPercentage: true,
   shippingPolicy: true,
   returnPolicy: true,
 } as const;
@@ -232,6 +234,7 @@ storefrontRouter.get("/:slug", async (request, response) => {
   for (const { parentId, _count } of categories) {
     if (parentId) childProducts.set(parentId, (childProducts.get(parentId) ?? 0) + _count.products);
   }
+  response.set("Cache-Control", "no-cache");
   response.json({
     store: {
       ...publicStore,
@@ -636,6 +639,7 @@ storefrontRouter.get(
     });
     const ownerVerified = store.memberships.some(({ user }) => Boolean(user.emailVerifiedAt));
     const { mercadoPagoConnection, memberships: _memberships, ...publicStore } = store;
+    response.set("Cache-Control", "no-cache");
     response.json({
       store: {
         ...publicStore,
@@ -676,8 +680,12 @@ storefrontRouter.post("/:slug/events", async (request, response) => {
 storefrontRouter.post("/:slug/shipping-quotes", shippingQuoteLimiter, async (request, response) => {
   const slug = tenantSlug.parse(request.params.slug);
   const input = shippingQuoteSchema.parse(request.body);
-  const tenant = await database.tenant.findFirst({ where: { slug, status: "ACTIVE" }, select: { id: true } });
+  const tenant = await database.tenant.findFirst({
+    where: { slug, status: "ACTIVE" },
+    select: { id: true, settings: { select: { storewideDiscountEnabled: true, storewideDiscountPercentage: true } } },
+  });
   if (!tenant) throw new HttpError(404, "Tienda no encontrada");
+  const storewideDiscountPercentage = tenant.settings?.storewideDiscountEnabled ? tenant.settings.storewideDiscountPercentage : 0;
   const productIds = [...new Set(input.items.map(({ productId }) => productId))];
   const variantIds = [...new Set(input.items.flatMap(({ variantId }) => variantId ? [variantId] : []))];
   const [products, variants, zones] = await Promise.all([
@@ -702,7 +710,7 @@ storefrontRouter.post("/:slug/shipping-quotes", shippingQuoteLimiter, async (req
     const product = productById.get(item.productId)!;
     const variant = item.variantId ? variantById.get(item.variantId) : null;
     if (variant && variant.productId !== product.id) throw new HttpError(409, "La variante no pertenece al producto");
-    subtotalInCents += (variant?.priceInCents ?? product.priceInCents) * item.quantity;
+    subtotalInCents += priceAfterPercentage(variant?.priceInCents ?? product.priceInCents, storewideDiscountPercentage) * item.quantity;
     return {
       productId: product.id,
       categoryId: product.categoryId,
@@ -748,7 +756,7 @@ storefrontRouter.get("/:slug/coupons/:code", async (request, response) => {
       ? Math.floor((subtotal * coupon.value) / 100)
       : Math.min(subtotal, coupon.value);
   response.json({
-    coupon: { code: coupon.code, name: coupon.name, discountInCents },
+    coupon: { code: coupon.code, name: coupon.name, type: coupon.type, value: coupon.value, minimumInCents: coupon.minimumInCents, discountInCents },
   });
 });
 
@@ -839,6 +847,10 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
         if (!tenant) throw new HttpError(404, "Tienda no encontrada");
         if (!tenant.memberships.some(({ user }) => Boolean(user.emailVerifiedAt))) {
           throw new HttpError(409, "La tienda debe verificar el email de su propietario antes de recibir pedidos");
+        }
+        const storewideDiscountPercentage = tenant.settings?.storewideDiscountEnabled ? tenant.settings.storewideDiscountPercentage : 0;
+        if (input.expectedStorewideDiscountPercentage !== undefined && input.expectedStorewideDiscountPercentage !== storewideDiscountPercentage) {
+          throw new HttpError(409, "La promoción de la tienda cambió. Actualizá la página para ver el total antes de confirmar.");
         }
 
         if (
@@ -1053,19 +1065,6 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
               },
             })
           : null;
-        if (
-          input.couponCode &&
-          (!coupon ||
-            subtotalInCents < coupon.minimumInCents ||
-            (coupon.maximumUses !== null &&
-              coupon.usedCount >= coupon.maximumUses))
-        )
-          throw new HttpError(409, "El cupón ya no está disponible");
-        const couponDiscountInCents = coupon
-          ? coupon.type === "PERCENTAGE"
-            ? Math.floor((subtotalInCents * coupon.value) / 100)
-            : Math.min(subtotalInCents, coupon.value)
-          : 0;
         const pricedLines = applyPaymentPricing({
           lines,
           paymentMethod: input.paymentMethod,
@@ -1073,16 +1072,27 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
             bankTransferDiscountPercentage: tenant.settings?.bankTransferDiscountPercentage ?? 0,
             cashDiscountPercentage: tenant.settings?.cashDiscountPercentage ?? 0,
             paymentDiscountsCombinableWithCoupons: tenant.settings?.paymentDiscountsCombinableWithCoupons ?? true,
+            storewideDiscountPercentage,
           },
           hasCoupon: Boolean(coupon),
         });
-        const paymentDiscountInCents = Math.min(
-          subtotalInCents,
-          pricedLines.reduce((total, line) => total + line.paymentDiscountInCents, 0),
-        );
-        const discountInCents = Math.min(
+        const storewideDiscountInCents = pricedLines.reduce((total, line) => total + line.storewideDiscountInCents, 0);
+        const promotionSubtotal = subtotalInCents - storewideDiscountInCents;
+        if (
+          input.couponCode &&
+          (!coupon || promotionSubtotal < coupon.minimumInCents ||
+            (coupon.maximumUses !== null && coupon.usedCount >= coupon.maximumUses))
+        )
+          throw new HttpError(409, "El cupón ya no está disponible");
+        const couponDiscountInCents = coupon
+          ? coupon.type === "PERCENTAGE"
+            ? Math.floor((promotionSubtotal * coupon.value) / 100)
+            : Math.min(promotionSubtotal, coupon.value)
+          : 0;
+        const paymentDiscountInCents = pricedLines.reduce((total, line) => total + line.paymentDiscountInCents, 0);
+        const discountInCents = storewideDiscountInCents + Math.min(
           couponDiscountInCents,
-          Math.max(0, subtotalInCents - paymentDiscountInCents),
+          promotionSubtotal - paymentDiscountInCents,
         );
         const pickupLocation = input.fulfillmentType === "PICKUP"
           ? await transaction.pickupLocation.findFirst({
@@ -1193,6 +1203,8 @@ storefrontRouter.post("/:slug/orders", checkoutLimiter, async (request, response
               bankTransferDiscountPercentage: tenant.settings?.bankTransferDiscountPercentage ?? 0,
               cashDiscountPercentage: tenant.settings?.cashDiscountPercentage ?? 0,
               combinableWithCoupons: tenant.settings?.paymentDiscountsCombinableWithCoupons ?? true,
+              storewideDiscountPercentage,
+              storewideDiscountInCents,
             },
             couponCode: coupon?.code,
             shippingInCents,

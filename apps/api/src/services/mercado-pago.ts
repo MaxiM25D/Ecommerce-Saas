@@ -274,14 +274,24 @@ export async function createCheckoutPreference(
   const isLocal = ["localhost", "127.0.0.1", "::1"].includes(
     new URL(frontendUrl).hostname,
   );
-  const body: Record<string, unknown> = {
-    items: order.items.map((item) => ({
+  const itemTotalInCents = order.items.reduce((total, item) => total + item.unitPriceInCents * item.quantity, 0);
+  const items = itemTotalInCents === order.totalInCents
+    ? order.items.map((item) => ({
       id: item.productId ?? item.sku,
       title: item.productName,
       quantity: item.quantity,
       currency_id: order.currency,
       unit_price: item.unitPriceInCents / 100,
-    })),
+    }))
+    : [{
+      id: order.id,
+      title: `Pedido #${order.number}`,
+      quantity: 1,
+      currency_id: order.currency,
+      unit_price: order.totalInCents / 100,
+    }];
+  const body: Record<string, unknown> = {
+    items,
     payer: { email: order.customerEmail },
     external_reference: attempt.id,
     metadata: { payment_attempt_id: attempt.id },

@@ -60,6 +60,8 @@ export type PublicStore = {
     cashOnPickupEnabled: boolean;
     cashDiscountPercentage: number;
     paymentDiscountsCombinableWithCoupons: boolean;
+    storewideDiscountEnabled?: boolean;
+    storewideDiscountPercentage?: number;
     shippingPolicy: string | null;
     returnPolicy: string | null;
   } | null;

@@ -597,6 +597,8 @@ model StoreSettings {
   cashOnPickupEnabled             Boolean @default(false)
   cashDiscountPercentage          Int @default(0)
   paymentDiscountsCombinableWithCoupons Boolean @default(true)
+  storewideDiscountEnabled        Boolean @default(false)
+  storewideDiscountPercentage     Int @default(20)
   bankReservationHours Int      @default(24)
   emailFromName        String?
   shippingPolicy       String?

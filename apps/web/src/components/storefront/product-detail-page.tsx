@@ -17,7 +17,7 @@ import { useCart } from "./cart-context";
 import { StorefrontError, StorefrontLoading } from "./catalog-page";
 import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
-import { specialUnitPrice } from "./payment-pricing";
+import { promotionUnitPrice, specialUnitPrice, storewideDiscountPercentage } from "./payment-pricing";
 import { hasProductStock, RestockAlert } from "./restock-alert";
 import { findProductImageFrame } from "@/lib/product-image-frame";
 
@@ -82,6 +82,8 @@ function ProductDetail({
   );
   const availableStock = selectedVariant?.stock ?? product.stock;
   const currentPrice = selectedVariant?.priceInCents ?? product.priceInCents;
+  const promotionPercentage = storewideDiscountPercentage(store.settings);
+  const offerPrice = promotionUnitPrice(currentPrice, promotionPercentage);
   const priceable = selectedVariant
     ? {
         ...selectedVariant,
@@ -152,13 +154,19 @@ function ProductDetail({
           <h1 className="mt-3 text-4xl font-semibold tracking-[-0.04em] sm:text-5xl">
             {product.name}
           </h1>
-          <p className="mt-5 text-3xl font-bold tracking-[-0.03em]" style={{ color: primaryColor }}>
-            {formatMoney(currentPrice, currency)}
-          </p>
-          {(store.paymentMethods.bankTransfer && transferPrice < currentPrice) || (store.paymentMethods.cashOnPickup && cashPrice < currentPrice) ? (
+          <div className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-3xl font-bold tracking-[-0.03em]" style={{ color: primaryColor }}>{formatMoney(offerPrice, currency)}</span>
+            {offerPrice < currentPrice && (
+              <>
+                <del className="text-sm text-stone-500">{formatMoney(currentPrice, currency)}</del>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">−{promotionPercentage}%</span>
+              </>
+            )}
+          </div>
+          {(store.paymentMethods.bankTransfer && transferPrice < offerPrice) || (store.paymentMethods.cashOnPickup && cashPrice < offerPrice) ? (
             <div className="mt-3 space-y-1 text-sm">
-              {store.paymentMethods.bankTransfer && transferPrice < currentPrice && <p className="font-semibold text-emerald-700">{formatMoney(transferPrice, currency)} con transferencia</p>}
-              {store.paymentMethods.cashOnPickup && cashPrice < currentPrice && <p className="font-semibold text-emerald-700">{formatMoney(cashPrice, currency)} en efectivo al retirar</p>}
+              {store.paymentMethods.bankTransfer && transferPrice < offerPrice && <p className="font-semibold text-emerald-700">{formatMoney(transferPrice, currency)} con transferencia</p>}
+              {store.paymentMethods.cashOnPickup && cashPrice < offerPrice && <p className="font-semibold text-emerald-700">{formatMoney(cashPrice, currency)} en efectivo al retirar</p>}
             </div>
           ) : null}
           <div className="my-7 h-px bg-stone-200" />
@@ -196,7 +204,7 @@ function ProductDetail({
                     value={variant.id}
                   >
                     {variant.name} ·{" "}
-                    {formatMoney(variant.priceInCents, currency)}
+                    {formatMoney(promotionUnitPrice(variant.priceInCents, promotionPercentage), currency)}
                     {variant.stock === 0 ? " · sin stock" : ""}
                   </option>
                 ))}

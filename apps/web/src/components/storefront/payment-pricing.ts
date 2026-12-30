@@ -4,13 +4,22 @@ export type CheckoutPaymentMethod = "BANK_TRANSFER" | "MERCADO_PAGO" | "CASH";
 
 type Priceable = Pick<StorefrontProduct, "priceInCents" | "bankTransferPriceInCents" | "cashPriceInCents">;
 
+export function storewideDiscountPercentage(settings: PublicStore["settings"]): number {
+  return settings?.storewideDiscountEnabled ? settings.storewideDiscountPercentage ?? 0 : 0;
+}
+
+export function promotionUnitPrice(priceInCents: number, percentage: number): number {
+  return Math.floor(priceInCents * (100 - percentage) / 100);
+}
+
 export function specialUnitPrice(
   item: Priceable,
   method: CheckoutPaymentMethod,
   settings: PublicStore["settings"],
   hasCoupon = false,
 ) {
-  if (hasCoupon && settings?.paymentDiscountsCombinableWithCoupons === false) return item.priceInCents;
+  const promotionPrice = promotionUnitPrice(item.priceInCents, storewideDiscountPercentage(settings));
+  if (hasCoupon && settings?.paymentDiscountsCombinableWithCoupons === false) return promotionPrice;
   const explicit = method === "BANK_TRANSFER"
     ? item.bankTransferPriceInCents
     : method === "CASH"
@@ -21,10 +30,7 @@ export function specialUnitPrice(
     : method === "CASH"
       ? settings?.cashDiscountPercentage ?? 0
       : 0;
-  const percentagePrice = percentage > 0
-    ? Math.floor(item.priceInCents * (100 - percentage) / 100)
-    : item.priceInCents;
-  return Math.min(item.priceInCents, explicit ?? percentagePrice);
+  return Math.min(promotionPrice, explicit ?? promotionUnitPrice(item.priceInCents, percentage));
 }
 
 export function cartPaymentDiscount(
@@ -41,6 +47,7 @@ export function cartPaymentDiscount(
           cashPriceInCents: item.selectedVariant.cashPriceInCents ?? item.cashPriceInCents,
         }
       : item;
-    return total + (priceable.priceInCents - specialUnitPrice(priceable, method, settings, hasCoupon)) * item.quantity;
+    const promotionPrice = promotionUnitPrice(priceable.priceInCents, storewideDiscountPercentage(settings));
+    return total + (promotionPrice - specialUnitPrice(priceable, method, settings, hasCoupon)) * item.quantity;
   }, 0);
 }

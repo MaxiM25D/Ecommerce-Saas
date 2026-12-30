@@ -9,7 +9,7 @@ import { EmptyState, Field, GuideLink, Tip, panelStyles as styles } from "./guid
 
 const sections = [
   { id: "analytics", label: "Resultados", description: "Entendé tus métricas", icon: BarChart3, help: "Revisá la actividad registrada en tu tienda y los productos más vendidos." },
-  { id: "coupons", label: "Cupones", description: "Descuentos para tus clientes", icon: TicketPercent, help: "Creá un código que tus clientes puedan aplicar al comprar. Elegí cuánto descontar y sus condiciones." },
+  { id: "coupons", label: "Cupones y promociones", description: "Descuentos para tus clientes", icon: TicketPercent, help: "Creá un código que tus clientes puedan aplicar al comprar. Elegí cuánto descontar y sus condiciones." },
   { id: "variants", label: "Variantes", description: "Talles, colores y opciones", icon: Layers, help: "Agregá opciones a un producto, cada una con su propio código, precio y stock." },
   { id: "shipping", label: "Envíos", description: "Zonas, costos y plazos", icon: Truck, help: "Primero creá una zona de cobertura. Después agregale al menos un método con su costo y plazo." },
   { id: "domains", label: "Dominio", description: "Tu propia dirección web", icon: Globe, help: "Vinculá un dominio que ya sea tuyo. No se compra ni se registra desde este formulario." },
@@ -34,6 +34,7 @@ const carriers = [
 ] as const;
 
 type GrowthData = {
+  storewidePromotion?: { enabled: boolean; percentage: number };
   features: string[];
   products: Array<{ id: string; name: string }>;
   domains: Array<{
@@ -205,6 +206,7 @@ export function GrowthView({ onNavigate, role }: { onNavigate: (tab: "plan" | "p
       </div>
     );
   const pro = (feature: string) => data.features.includes(feature);
+  const promotion = data.storewidePromotion ?? { enabled: false, percentage: 20 };
   const pickupLocations = data.pickupLocations ?? [];
   const shippingPreviewZones = selectShippingZones(data.shippingZones, shippingTestPostalCode);
   const suggestedOriginPostalCode = data.shippingOrigins.find(({ active, isDefault }) => active && isDefault)?.postalCode
@@ -293,9 +295,43 @@ export function GrowthView({ onNavigate, role }: { onNavigate: (tab: "plan" | "p
 
       <section id="growth-coupons" hidden={section !== "coupons"}>
         <Title onOpenPlan={() => onNavigate("plan")} title="Cupones y promociones" pro={!pro("COUPONS_PROMOTIONS")} />
-        <p className="mt-2 text-sm leading-6 text-[#807384]">{sections[1].help}</p>
         {pro("COUPONS_PROMOTIONS") && (
           <>
+            <div className="mt-5 rounded-2xl border border-[#e6dfe8] bg-white p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold text-[#302433]">Promoción general de la tienda online</h3>
+                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${promotion.enabled ? "bg-emerald-50 text-emerald-800" : "bg-stone-100 text-stone-600"}`}>
+                  {promotion.enabled ? `Activa · ${promotion.percentage}%` : "Inactiva"}
+                </span>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-stone-600">Mostrá el precio de oferta en todo el catálogo y aplicalo automáticamente con cualquier medio de pago.</p>
+              <form
+                className="mt-4 space-y-4"
+                key={`${promotion.enabled}:${promotion.percentage}`}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  void mutate("/admin/growth/storewide-promotion", {
+                    method: "PUT",
+                    body: JSON.stringify({ enabled: form.has("enabled"), percentage: Number(form.get("percentage")) }),
+                  });
+                }}
+              >
+                <fieldset className="grid gap-4 sm:max-w-lg sm:grid-cols-[1fr_auto] sm:items-end" disabled={!canManage || busy}>
+                  <Field label="Porcentaje de la promoción">
+                    <input defaultValue={promotion.percentage} max={99} min={1} name="percentage" required step={1} type="number" />
+                  </Field>
+                  <label className="flex items-center gap-2 pb-3 text-sm font-semibold">
+                    <input className="h-4 w-4 accent-[#6E3482]" defaultChecked={promotion.enabled} name="enabled" type="checkbox" />
+                    Activar promoción
+                  </label>
+                </fieldset>
+                <p className="text-xs leading-5 text-stone-600">Para transferencia y efectivo se cobra el menor precio disponible. Los cupones se calculan sobre el subtotal de la oferta.</p>
+                {canManage && <Button disabled={busy}>Guardar promoción</Button>}
+              </form>
+            </div>
+            <h3 className="mt-8 font-semibold text-[#302433]">Cupones con código</h3>
+            <p className="mt-2 text-sm leading-6 text-[#807384]">{sections[1].help}</p>
             <form
               className={styles.form}
               onSubmit={async (event) => {

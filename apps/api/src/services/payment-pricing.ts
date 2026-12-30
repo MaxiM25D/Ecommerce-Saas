@@ -4,14 +4,20 @@ export type PaymentPricingSettings = {
   bankTransferDiscountPercentage: number;
   cashDiscountPercentage: number;
   paymentDiscountsCombinableWithCoupons: boolean;
+  storewideDiscountPercentage?: number;
 };
 
 export type PaymentPricedLine<T> = T & {
   listUnitPriceInCents: number;
   unitPriceInCents: number;
+  storewideDiscountInCents: number;
   paymentDiscountInCents: number;
   pricingSource: "LIST" | "STORE_PERCENTAGE" | "PRODUCT_OVERRIDE";
 };
+
+export function priceAfterPercentage(priceInCents: number, percentage: number): number {
+  return Math.floor(priceInCents * (100 - percentage) / 100);
+}
 
 export function paymentMethodDiscountPercentage(
   paymentMethod: SupportedPaymentMethod,
@@ -41,17 +47,17 @@ export function applyPaymentPricing<T extends {
       : input.paymentMethod === "CASH"
         ? line.cashPriceInCents
         : null;
-    const percentagePrice = percentage > 0
-      ? Math.floor(line.listUnitPriceInCents * (100 - percentage) / 100)
-      : line.listUnitPriceInCents;
+    const offerPrice = priceAfterPercentage(line.listUnitPriceInCents, input.settings.storewideDiscountPercentage ?? 0);
+    const percentagePrice = priceAfterPercentage(line.listUnitPriceInCents, percentage);
     const unitPriceInCents = canApply
-      ? Math.min(line.listUnitPriceInCents, explicitPrice ?? percentagePrice)
-      : line.listUnitPriceInCents;
+      ? Math.min(offerPrice, explicitPrice ?? percentagePrice)
+      : offerPrice;
     return {
       ...line,
       unitPriceInCents,
-      paymentDiscountInCents: (line.listUnitPriceInCents - unitPriceInCents) * line.quantity,
-      pricingSource: unitPriceInCents === line.listUnitPriceInCents
+      storewideDiscountInCents: (line.listUnitPriceInCents - offerPrice) * line.quantity,
+      paymentDiscountInCents: (offerPrice - unitPriceInCents) * line.quantity,
+      pricingSource: unitPriceInCents === offerPrice
         ? "LIST"
         : explicitPrice !== null
           ? "PRODUCT_OVERRIDE"

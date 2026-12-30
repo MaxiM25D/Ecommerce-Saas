@@ -4,7 +4,9 @@ import { after, before, test } from "node:test";
 import request from "supertest";
 
 import { app } from "../src/app.js";
+import { environment } from "../src/config.js";
 import { database } from "../src/database.js";
+import { encryptSecret } from "../src/services/secret-vault.js";
 
 const slug = "growth-alpha";
 const otherSlug = "growth-beta";
@@ -420,4 +422,91 @@ test("cancelar un retiro en efectivo listo y sin cobrar repone la variante una s
   assert.equal((await database.paymentAttempt.findFirstOrThrow({ where: { orderId, provider: "CASH" } })).status, "CANCELLED");
   assert.equal((await database.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stock, inventoryBefore.stock);
   assert.equal((await database.product.findUniqueOrThrow({ where: { id: productId } })).stock, productBefore.stock);
+});
+
+test("la promoción general conserva el mejor precio por medio de pago y cotiza el total real", async (t) => {
+  const promotionPath = "/api/admin/growth/storewide-promotion";
+  await agent.put(promotionPath).send({ enabled: true, percentage: 100 }).expect(400);
+  await agent.put(promotionPath).send({ enabled: true, percentage: 20 }).expect(200);
+  const overview = await agent.get("/api/admin/growth/overview").expect(200);
+  assert.deepEqual(overview.body.storewidePromotion, { enabled: true, percentage: 20 });
+  const otherOverview = await otherAgent.get("/api/admin/growth/overview").expect(200);
+  assert.equal(otherOverview.body.storewidePromotion.enabled, false);
+
+  await database.storeSettings.update({
+    where: { tenantId },
+    data: { bankTransferDiscountPercentage: 20, cashDiscountPercentage: 30, cashOnPickupEnabled: true },
+  });
+  const product = await database.product.create({
+    data: { tenantId, name: "Producto en oferta", sku: "PROMO-BASE", slug: "producto-en-oferta", stock: 10, priceInCents: 1_000_000 },
+  });
+  const catalog = await request(app).get(`/api/storefront/${slug}/products/${product.slug}`).expect(200);
+  assert.equal(catalog.body.store.settings.storewideDiscountEnabled, true);
+  assert.equal(catalog.body.product.priceInCents, 1_000_000);
+
+  const orderPath = `/api/storefront/${slug}/orders`;
+  const base = {
+    customer: { email: "promo@growth.test", firstName: "Cliente", lastName: "Oferta", phone: "1122334455" },
+    items: [{ productId: product.id, quantity: 1 }],
+    fulfillmentType: "PICKUP",
+    pickupLocationId,
+    expectedStorewideDiscountPercentage: 20,
+  };
+  const transfer = await request(app).post(orderPath).send({ ...base, paymentMethod: "BANK_TRANSFER" }).expect(201);
+  assert.equal(transfer.body.order.totalInCents, 800_000);
+  const cash = await request(app).post(orderPath).send({ ...base, paymentMethod: "CASH" }).expect(201);
+  assert.equal(cash.body.order.totalInCents, 700_000);
+  const cashOrder = await database.order.findUniqueOrThrow({ where: { id: cash.body.order.id }, include: { items: true } });
+  assert.equal(cashOrder.discountInCents, 200_000);
+  assert.equal(cashOrder.paymentDiscountInCents, 100_000);
+  assert.equal(cashOrder.items[0]?.listUnitPriceInCents, 1_000_000);
+  assert.equal(cashOrder.items[0]?.unitPriceInCents, 700_000);
+
+  const variant = await database.productVariant.create({
+    data: { tenantId, productId: product.id, name: "Especial", sku: "PROMO-ESPECIAL", options: {}, stock: 2, priceInCents: 1_000_000, bankTransferPriceInCents: 650_000 },
+  });
+  const special = await request(app).post(orderPath).send({
+    ...base, items: [{ ...base.items[0], variantId: variant.id }], paymentMethod: "BANK_TRANSFER",
+  }).expect(201);
+  assert.equal(special.body.order.totalInCents, 650_000);
+
+  const destination = { countryCode: "AR", province: "Buenos Aires", city: "Promo Local", postalCode: "1000" };
+  const zone = await database.shippingZone.create({ data: { tenantId, name: "Envío promoción", cities: [destination.city] } });
+  const shipping = await database.shippingMethod.create({
+    data: { tenantId, shippingZoneId: zone.id, name: "Entrega", priceInCents: 100_000, minimumOrderInCents: 900_000 },
+  });
+  const quote = await request(app).post(`/api/storefront/${slug}/shipping-quotes`).send({ destination, items: base.items }).expect(200);
+  assert.equal(quote.body.merchandiseInCents, 800_000);
+  assert.equal(quote.body.minimumOrderInCents, 900_000);
+  await database.shippingMethod.update({ where: { id: shipping.id }, data: { minimumOrderInCents: null } });
+
+  const originalEncryptionKey = environment.MP_TOKEN_ENCRYPTION_KEY;
+  environment.MP_TOKEN_ENCRYPTION_KEY = "local-promotion-test-encryption-key";
+  t.after(() => { environment.MP_TOKEN_ENCRYPTION_KEY = originalEncryptionKey; });
+  await database.mercadoPagoConnection.create({
+    data: {
+      tenantId, mercadoPagoUserId: "promo-test", webhookKey: "growth-promotion-test",
+      accessTokenEncrypted: encryptSecret("local-test-access"), refreshTokenEncrypted: encryptSecret("local-test-refresh"),
+    },
+  });
+  const provider = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.mercadopago.com/checkout/preferences");
+    const body = JSON.parse(String(init.body)) as { items: { quantity: number; unit_price: number }[] };
+    assert.equal(body.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0), 8_200);
+    return Response.json({ id: "growth-promo-preference", init_point: "https://example.test/checkout" });
+  });
+  const paidOnline = await request(app).post(orderPath).send({
+    ...base,
+    customer: { ...base.customer, postalCode: destination.postalCode, city: destination.city, province: destination.province, street: "Calle de prueba", streetNumber: "123" },
+    fulfillmentType: "DELIVERY", pickupLocationId: null, shippingMethodId: shipping.id,
+    paymentMethod: "MERCADO_PAGO", couponCode: "PILOTO10",
+  }).expect(201);
+  assert.equal(paidOnline.body.order.totalInCents, 820_000);
+  assert.equal(provider.mock.callCount(), 1);
+  provider.mock.restore();
+
+  await agent.put(promotionPath).send({ enabled: false, percentage: 20 }).expect(200);
+  await request(app).post(orderPath).send({ ...base, paymentMethod: "BANK_TRANSFER" }).expect(409);
+  const productAfter = await database.product.findUniqueOrThrow({ where: { id: product.id } });
+  assert.equal(productAfter.priceInCents, 1_000_000);
 });

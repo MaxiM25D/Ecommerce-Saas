@@ -14,7 +14,7 @@ import { BrandLogo } from "@/components/brand-logo";
 import { useCart } from "./cart-context";
 import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
-import { specialUnitPrice } from "./payment-pricing";
+import { promotionUnitPrice, specialUnitPrice, storewideDiscountPercentage } from "./payment-pricing";
 import { hasProductStock, RestockAlert } from "./restock-alert";
 import { findProductImageFrame } from "@/lib/product-image-frame";
 
@@ -199,6 +199,8 @@ export function ProductCard({
   storeSlug: string;
 }) {
   const { addItem } = useCart();
+  const promotionPercentage = storewideDiscountPercentage(settings);
+  const offerPrice = promotionUnitPrice(product.priceInCents, promotionPercentage);
   const transferPrice = specialUnitPrice(product, "BANK_TRANSFER", settings);
   const available = hasProductStock(product);
   return (
@@ -228,10 +230,16 @@ export function ProductCard({
         <p className="mt-4 truncate px-1 text-sm font-semibold sm:text-base">
           {product.name}
         </p>
-        <p className="mt-1 px-1 text-sm font-bold" style={{ color: primaryColor }}>
-          {formatMoney(product.priceInCents, currency)}
-        </p>
-        {transferPrice < product.priceInCents && (
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1">
+          <span className="text-sm font-bold" style={{ color: primaryColor }}>{formatMoney(offerPrice, currency)}</span>
+          {offerPrice < product.priceInCents && (
+            <>
+              <del className="text-xs text-stone-500">{formatMoney(product.priceInCents, currency)}</del>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">−{promotionPercentage}%</span>
+            </>
+          )}
+        </div>
+        {transferPrice < offerPrice && (
           <p className="mt-1 px-1 text-[11px] font-semibold text-emerald-700">
             {formatMoney(transferPrice, currency)} por transferencia
           </p>

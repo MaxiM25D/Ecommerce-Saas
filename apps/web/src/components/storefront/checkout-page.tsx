@@ -22,7 +22,7 @@ import { StorefrontError, StorefrontLoading } from "./catalog-page";
 import { ReceiptUploader } from "./receipt-uploader";
 import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
 import type { CheckoutResult, PublicStore, StorefrontCustomer } from "./types";
-import { cartPaymentDiscount, type CheckoutPaymentMethod } from "./payment-pricing";
+import { cartPaymentDiscount, promotionUnitPrice, storewideDiscountPercentage, type CheckoutPaymentMethod } from "./payment-pricing";
 
 type ShippingQuote = {
   id: string;
@@ -45,6 +45,14 @@ type ShippingQuoteResult = {
   quotes: ShippingQuote[];
   merchandiseInCents?: number;
   minimumOrderInCents?: number | null;
+};
+
+type AppliedCoupon = {
+  code: string;
+  type?: "PERCENTAGE" | "FIXED";
+  value?: number;
+  minimumInCents?: number;
+  discountInCents: number;
 };
 
 export function CheckoutPage({ slug }: { slug: string }) {
@@ -86,7 +94,8 @@ function Checkout({ store }: { store: PublicStore }) {
   const [error, setError] = useState("");
   const [result, setResult] = useState<CheckoutResult | null>(null);
   const [couponCode, setCouponCode] = useState("");
-  const [discountInCents, setDiscountInCents] = useState(0);
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
+  const [couponLoading, setCouponLoading] = useState(false);
   const deliveryMethods = store.shippingZones.flatMap(({ methods }) => methods);
   const deliveryAvailable = deliveryMethods.length > 0;
   const storeDeliveryMinimum = deliveryAvailable
@@ -125,16 +134,23 @@ function Checkout({ store }: { store: PublicStore }) {
     city,
     province,
   ].filter(Boolean).join(", ");
-  const paymentDiscountInCents = Math.min(
-    subtotalInCents,
-    cartPaymentDiscount(items, paymentMethod, store.settings, discountInCents > 0),
-  );
+  const promotionPercentage = storewideDiscountPercentage(store.settings);
+  const promotionSubtotal = items.reduce((total, item) => total + promotionUnitPrice(item.priceInCents, promotionPercentage) * item.quantity, 0);
+  const promotionDiscountInCents = subtotalInCents - promotionSubtotal;
+  const couponMinimum = appliedCoupon?.minimumInCents ?? 0;
+  const activeCoupon = promotionSubtotal >= couponMinimum ? appliedCoupon : null;
+  const couponDiscountInCents = activeCoupon?.value === undefined
+    ? activeCoupon?.discountInCents ?? 0
+    : activeCoupon.type === "PERCENTAGE"
+      ? Math.floor(promotionSubtotal * activeCoupon.value / 100)
+      : activeCoupon.value;
+  const paymentDiscountInCents = cartPaymentDiscount(items, paymentMethod, store.settings, Boolean(activeCoupon));
   const appliedCouponDiscountInCents = Math.min(
-    discountInCents,
-    Math.max(0, subtotalInCents - paymentDiscountInCents),
+    couponDiscountInCents,
+    promotionSubtotal - paymentDiscountInCents,
   );
-  const totalDiscountInCents = appliedCouponDiscountInCents + paymentDiscountInCents;
-  const merchandiseInCents = subtotalInCents - totalDiscountInCents;
+  const additionalDiscountInCents = appliedCouponDiscountInCents + paymentDiscountInCents;
+  const merchandiseInCents = promotionSubtotal - additionalDiscountInCents;
   const quoteRequest = deliveryAvailable && fulfillmentType === "DELIVERY"
     && postalCode.trim() && city.trim() && province.trim() && items.length > 0
     ? JSON.stringify({
@@ -144,7 +160,7 @@ function Checkout({ store }: { store: PublicStore }) {
         variantId: item.selectedVariant?.id ?? null,
         quantity: item.quantity,
       })),
-      discountInCents: totalDiscountInCents,
+      discountInCents: additionalDiscountInCents,
     })
     : null;
   const currentQuote = quoteResponse?.request === quoteRequest ? quoteResponse : null;
@@ -204,22 +220,26 @@ function Checkout({ store }: { store: PublicStore }) {
   }, [quoteRequest, store.slug]);
 
   async function applyCoupon() {
+    if (couponLoading || !couponCode.trim()) return;
     setError("");
+    setCouponLoading(true);
     try {
       const response = await apiRequest<{
-        coupon: { code: string; discountInCents: number };
+        coupon: AppliedCoupon;
       }>(
-        `/storefront/${store.slug}/coupons/${encodeURIComponent(couponCode)}?subtotal=${subtotalInCents}`,
+        `/storefront/${store.slug}/coupons/${encodeURIComponent(couponCode)}?subtotal=${promotionSubtotal}`,
       );
       setCouponCode(response.coupon.code);
-      setDiscountInCents(response.coupon.discountInCents);
+      setAppliedCoupon(response.coupon);
     } catch (caught) {
-      setDiscountInCents(0);
+      setAppliedCoupon(null);
       setError(
         caught instanceof ApiError
           ? caught.message
           : "No pudimos aplicar el cupón",
       );
+    } finally {
+      setCouponLoading(false);
     }
   }
 
@@ -241,7 +261,7 @@ function Checkout({ store }: { store: PublicStore }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (items.length === 0 || (fulfillmentType === "DELIVERY" && !selectedShippingMethod)) return;
+    if (couponLoading || items.length === 0 || (fulfillmentType === "DELIVERY" && !selectedShippingMethod)) return;
     setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
@@ -278,7 +298,8 @@ function Checkout({ store }: { store: PublicStore }) {
               quantity: item.quantity,
             })),
             paymentMethod,
-            couponCode: couponCode || null,
+            couponCode: activeCoupon?.code ?? null,
+            expectedStorewideDiscountPercentage: store.settings?.storewideDiscountEnabled === undefined ? undefined : promotionPercentage,
             shippingMethodId: selectedShippingMethod?.id ?? null,
             fulfillmentType,
             pickupLocationId: fulfillmentType === "PICKUP" ? pickupLocationId : null,
@@ -462,24 +483,30 @@ function Checkout({ store }: { store: PublicStore }) {
                 <div className="flex gap-3">
                   <input
                     className="control"
-                    onChange={(event) =>
-                      setCouponCode(event.target.value.toUpperCase())
-                    }
+                    disabled={couponLoading || busy}
+                    onChange={(event) => {
+                      setCouponCode(event.target.value.toUpperCase());
+                      setAppliedCoupon(null);
+                    }}
                     placeholder="Código promocional"
                     value={couponCode}
                   />
                   <button
-                    className="rounded-xl bg-stone-950 px-5 text-sm font-bold text-white"
+                    className="rounded-xl bg-stone-950 px-5 text-sm font-bold text-white disabled:opacity-60"
+                    disabled={couponLoading || busy || !couponCode.trim()}
                     onClick={() => void applyCoupon()}
                     type="button"
                   >
-                    Aplicar
+                    {couponLoading ? "Aplicando…" : "Aplicar"}
                   </button>
                 </div>
-                {discountInCents > 0 && (
+                {activeCoupon && (
                   <p className="mt-3 text-sm font-semibold text-emerald-700">
                     Descuento aplicado: {formatMoney(appliedCouponDiscountInCents, currency)}
                   </p>
+                )}
+                {appliedCoupon && !activeCoupon && (
+                  <p className="mt-3 text-sm text-amber-900">El cupón requiere una compra de al menos {formatMoney(couponMinimum, currency)}.</p>
                 )}
               </FormCard>
               <FormCard description="Elegí cómo querés abonar tu compra." step={fulfillmentType === "DELIVERY" && deliveryAvailable ? "05" : "04"} title="Pago">
@@ -522,7 +549,7 @@ function Checkout({ store }: { store: PublicStore }) {
               )}
               <button
                 className="w-full rounded-full bg-stone-950 px-6 py-4 text-sm font-bold text-white disabled:opacity-50"
-                disabled={busy || !hasPaymentMethod || (fulfillmentType === "DELIVERY" && (!deliveryAvailable || !selectedShippingMethod))}
+                disabled={busy || couponLoading || !hasPaymentMethod || (fulfillmentType === "DELIVERY" && (!deliveryAvailable || !selectedShippingMethod))}
                 style={{ backgroundColor: store.settings?.primaryColor ?? "#171417" }}
                 type="submit"
               >
@@ -537,6 +564,9 @@ function Checkout({ store }: { store: PublicStore }) {
           currency={currency}
           discountInCents={appliedCouponDiscountInCents}
           paymentDiscountInCents={paymentDiscountInCents}
+          promotionDiscountInCents={promotionDiscountInCents}
+          promotionPercentage={promotionPercentage}
+          totalInCents={finalTotalInCents}
           shippingInCents={shippingInCents}
           fulfillmentType={fulfillmentType}
           shippingAddress={shippingAddress}
@@ -724,6 +754,9 @@ function OrderSummary({
   currency,
   discountInCents,
   paymentDiscountInCents,
+  promotionDiscountInCents,
+  promotionPercentage,
+  totalInCents,
   shippingInCents,
   fulfillmentType,
   shippingAddress,
@@ -732,6 +765,9 @@ function OrderSummary({
   currency: string;
   discountInCents: number;
   paymentDiscountInCents: number;
+  promotionDiscountInCents: number;
+  promotionPercentage: number;
+  totalInCents: number;
   shippingInCents: number;
   fulfillmentType: "DELIVERY" | "PICKUP";
   shippingAddress: string;
@@ -771,6 +807,12 @@ function OrderSummary({
           <span className="text-stone-500">Subtotal</span>
           <span>{formatMoney(subtotalInCents, currency)}</span>
         </div>
+        {promotionDiscountInCents > 0 && (
+          <div className="flex justify-between text-emerald-800">
+            <span>Promoción general ({promotionPercentage}%)</span>
+            <span>− {formatMoney(promotionDiscountInCents, currency)}</span>
+          </div>
+        )}
         {discountInCents > 0 && (
           <div className="flex justify-between text-emerald-700">
             <span>Descuento</span>
@@ -794,10 +836,7 @@ function OrderSummary({
       <div className="mt-4 flex justify-between border-t border-stone-100 pt-4">
         <span className="text-sm text-stone-500">Total</span>
         <strong className="text-xl">
-          {formatMoney(
-            Math.max(0, subtotalInCents - discountInCents - paymentDiscountInCents + shippingInCents),
-            currency,
-          )}
+          {formatMoney(totalInCents, currency)}
         </strong>
       </div>
     </aside>

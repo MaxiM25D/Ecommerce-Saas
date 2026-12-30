@@ -91,6 +91,7 @@ export const checkoutSchema = z
     paymentMethod: z
       .enum(["BANK_TRANSFER", "MERCADO_PAGO", "CASH"])
       .default("BANK_TRANSFER"),
+    expectedStorewideDiscountPercentage: z.number().int().min(0).max(99).optional(),
     couponCode: z
       .string()
       .trim()
