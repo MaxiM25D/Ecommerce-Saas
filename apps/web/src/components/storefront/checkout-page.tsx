@@ -775,7 +775,7 @@ function OrderSummary({
 }) {
   const { items, subtotalInCents } = useCart();
   return (
-    <aside className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm lg:sticky lg:top-24 sm:p-6">
+    <aside className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6 lg:sticky lg:top-[calc(6rem+var(--store-promotion-bar-offset,0px))]">
       <h2 className="font-semibold">Resumen</h2>
       <div className="mt-5 space-y-4">
         {items.map((item) => (
@@ -934,7 +934,7 @@ function OrderConfirmation({
             </div>
           </section>
 
-          <div className="space-y-5 lg:sticky lg:top-28">
+          <div className="space-y-5 lg:sticky lg:top-[calc(7rem+var(--store-promotion-bar-offset,0px))]">
             <section className="rounded-[1.75rem] border border-black/[0.07] bg-[#f7f5f7] p-5 sm:p-6">
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-stone-400">Cómo continuar</p>
               <ol className="mt-5 space-y-4">

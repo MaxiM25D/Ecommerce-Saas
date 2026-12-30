@@ -599,6 +599,7 @@ model StoreSettings {
   paymentDiscountsCombinableWithCoupons Boolean @default(true)
   storewideDiscountEnabled        Boolean @default(false)
   storewideDiscountPercentage     Int @default(20)
+  storewideDiscountName           String? @db.VarChar(60)
   bankReservationHours Int      @default(24)
   emailFromName        String?
   shippingPolicy       String?

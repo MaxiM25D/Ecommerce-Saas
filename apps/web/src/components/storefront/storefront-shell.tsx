@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
+  ArrowRight,
   ArrowUpRight,
   Mail,
   Menu,
@@ -63,6 +64,8 @@ function StorefrontChrome({
   const primaryColor = store.settings?.primaryColor ?? "#9A6B43";
   const secondaryColor = store.settings?.secondaryColor ?? "#292524";
   const secondaryForeground = readableTextColor(secondaryColor);
+  const promotionPercentage = storewideDiscountPercentage(store.settings);
+  const promotionName = store.settings?.storewideDiscountName || "Promoción general";
   const radius =
     store.settings?.borderRadius === "SOFT"
       ? "1.75rem"
@@ -107,6 +110,7 @@ function StorefrontChrome({
           "--store-secondary-soft": `color-mix(in srgb, ${secondaryColor} 10%, white)`,
           "--store-secondary-soft-strong": `color-mix(in srgb, ${secondaryColor} 18%, white)`,
           "--store-radius": radius,
+          "--store-promotion-bar-offset": promotionPercentage > 0 ? "3rem" : "0px",
           fontFamily,
         } as CSSProperties
       }
@@ -120,6 +124,21 @@ function StorefrontChrome({
         </div>
       )}
       <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/90 backdrop-blur-xl">
+        {promotionPercentage > 0 && (
+          <Link
+            className="group flex h-12 items-center justify-center gap-2.5 bg-linear-to-r from-[#65132c] via-[#92203f] to-[#65132c] px-4 text-white transition hover:brightness-110 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white sm:gap-3.5"
+            href={`/tienda/${store.slug}/productos`}
+            onClick={() => setMenuOpen(false)}
+            title={promotionName}
+          >
+            <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs font-extrabold tabular-nums text-[#841635] sm:px-3 sm:text-sm">
+              <span className="sr-only">Descuento del </span>{promotionPercentage}%
+            </span>
+            <span className="line-clamp-2 min-w-0 text-sm leading-tight font-semibold wrap-anywhere sm:text-base">{promotionName}</span>
+            <span className="hidden shrink-0 border-l border-white/30 pl-3.5 text-xs font-medium text-white/90 sm:inline">En toda la tienda</span>
+            <ArrowRight aria-hidden="true" className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" size={16} />
+          </Link>
+        )}
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <Link
             className="flex min-w-0 items-center gap-3"
@@ -245,7 +264,7 @@ function StorefrontChrome({
         onClose={() => setCartOpen(false)}
         open={cartOpen}
         primaryColor={primaryColor}
-        promotionPercentage={storewideDiscountPercentage(store.settings)}
+        promotionPercentage={promotionPercentage}
         storeSlug={store.slug}
         whatsappUrl={whatsappUrl}
       />
@@ -415,6 +434,14 @@ function CartDrawer({
         )}
       </aside>
     </div>
+  );
+}
+
+export function PromotionBadge({ percentage }: { percentage: number }) {
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-lg bg-[#981d41] px-2.5 py-1.5 text-xs font-extrabold leading-none whitespace-nowrap tabular-nums text-white shadow-sm ring-1 ring-white/35 sm:text-sm">
+      −{percentage}%
+    </span>
   );
 }
 

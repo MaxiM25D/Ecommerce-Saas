@@ -118,9 +118,17 @@ const publicSettingsSelection = {
   paymentDiscountsCombinableWithCoupons: true,
   storewideDiscountEnabled: true,
   storewideDiscountPercentage: true,
+  storewideDiscountName: true,
   shippingPolicy: true,
   returnPolicy: true,
 } as const;
+
+function storefrontSettings<T extends { storewideDiscountEnabled: boolean; storewideDiscountName: string | null }>(settings: T | null) {
+  return settings && {
+    ...settings,
+    storewideDiscountName: settings.storewideDiscountEnabled ? settings.storewideDiscountName : null,
+  };
+}
 
 storefrontRouter.get("/resolve-domain/:hostname", async (request, response) => {
   const hostname = String(request.params.hostname)
@@ -238,6 +246,7 @@ storefrontRouter.get("/:slug", async (request, response) => {
   response.json({
     store: {
       ...publicStore,
+      settings: storefrontSettings(publicStore.settings),
       products,
       categories: categories.map((category) => ({
         ...category,
@@ -643,6 +652,7 @@ storefrontRouter.get(
     response.json({
       store: {
         ...publicStore,
+        settings: storefrontSettings(publicStore.settings),
         paymentMethods: {
           bankTransfer: ownerVerified && Boolean(store.settings?.bankTransferEnabled),
           mercadoPago: Boolean(

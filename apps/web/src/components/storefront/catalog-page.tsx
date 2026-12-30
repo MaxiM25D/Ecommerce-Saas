@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { BrandLogo } from "@/components/brand-logo";
 import { useCart } from "./cart-context";
-import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
+import { formatMoney, ProductImage, PromotionBadge, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
 import { promotionUnitPrice, specialUnitPrice, storewideDiscountPercentage } from "./payment-pricing";
 import { hasProductStock, RestockAlert } from "./restock-alert";
@@ -201,6 +201,7 @@ export function ProductCard({
   const { addItem } = useCart();
   const promotionPercentage = storewideDiscountPercentage(settings);
   const offerPrice = promotionUnitPrice(product.priceInCents, promotionPercentage);
+  const onPromotion = offerPrice < product.priceInCents;
   const transferPrice = specialUnitPrice(product, "BANK_TRANSFER", settings);
   const available = hasProductStock(product);
   return (
@@ -216,27 +217,23 @@ export function ProductCard({
             image={product.images[0]}
             name={product.name}
           />
-          {!available && (
-            <span className="absolute left-3 top-3 rounded-full bg-white px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider">
-              Sin stock
-            </span>
-          )}
-          {product.featured && available && (
-            <span className="absolute left-3 top-3 rounded-full bg-stone-950 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-white">
-              Destacado
-            </span>
+          {(!available || product.featured || onPromotion) && (
+            <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start gap-1.5 sm:inset-x-3 sm:top-3">
+              {!available && <span className="rounded-full bg-white px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide">Sin stock</span>}
+              {available && product.featured && <span className="rounded-full bg-stone-950 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white">Destacado</span>}
+              {onPromotion && <div className="ml-auto"><PromotionBadge percentage={promotionPercentage} /></div>}
+            </div>
           )}
         </div>
         <p className="mt-4 truncate px-1 text-sm font-semibold sm:text-base">
           {product.name}
         </p>
         <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1">
-          <span className="text-sm font-bold" style={{ color: primaryColor }}>{formatMoney(offerPrice, currency)}</span>
-          {offerPrice < product.priceInCents && (
-            <>
-              <del className="text-xs text-stone-500">{formatMoney(product.priceInCents, currency)}</del>
-              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">−{promotionPercentage}%</span>
-            </>
+          <span className={onPromotion ? "text-base font-extrabold text-[#8e1738] sm:text-lg" : "text-sm font-bold"} style={onPromotion ? undefined : { color: primaryColor }}>
+            {formatMoney(offerPrice, currency)}
+          </span>
+          {onPromotion && (
+            <del className="text-xs text-stone-500"><span className="sr-only">Precio anterior </span>{formatMoney(product.priceInCents, currency)}</del>
           )}
         </div>
         {transferPrice < offerPrice && (

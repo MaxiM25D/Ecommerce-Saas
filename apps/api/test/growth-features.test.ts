@@ -427,9 +427,10 @@ test("cancelar un retiro en efectivo listo y sin cobrar repone la variante una s
 test("la promoción general conserva el mejor precio por medio de pago y cotiza el total real", async (t) => {
   const promotionPath = "/api/admin/growth/storewide-promotion";
   await agent.put(promotionPath).send({ enabled: true, percentage: 100 }).expect(400);
-  await agent.put(promotionPath).send({ enabled: true, percentage: 20 }).expect(200);
+  await agent.put(promotionPath).send({ enabled: true, percentage: 20, name: "A".repeat(61) }).expect(400);
+  await agent.put(promotionPath).send({ enabled: true, percentage: 20, name: "  Semana de ofertas  " }).expect(200);
   const overview = await agent.get("/api/admin/growth/overview").expect(200);
-  assert.deepEqual(overview.body.storewidePromotion, { enabled: true, percentage: 20 });
+  assert.deepEqual(overview.body.storewidePromotion, { enabled: true, percentage: 20, name: "Semana de ofertas" });
   const otherOverview = await otherAgent.get("/api/admin/growth/overview").expect(200);
   assert.equal(otherOverview.body.storewidePromotion.enabled, false);
 
@@ -442,6 +443,7 @@ test("la promoción general conserva el mejor precio por medio de pago y cotiza 
   });
   const catalog = await request(app).get(`/api/storefront/${slug}/products/${product.slug}`).expect(200);
   assert.equal(catalog.body.store.settings.storewideDiscountEnabled, true);
+  assert.equal(catalog.body.store.settings.storewideDiscountName, "Semana de ofertas");
   assert.equal(catalog.body.product.priceInCents, 1_000_000);
 
   const orderPath = `/api/storefront/${slug}/orders`;
@@ -505,7 +507,10 @@ test("la promoción general conserva el mejor precio por medio de pago y cotiza 
   assert.equal(provider.mock.callCount(), 1);
   provider.mock.restore();
 
-  await agent.put(promotionPath).send({ enabled: false, percentage: 20 }).expect(200);
+  const disabled = await agent.put(promotionPath).send({ enabled: false, percentage: 20 }).expect(200);
+  assert.equal(disabled.body.storewidePromotion.name, "Semana de ofertas");
+  const hiddenPromotion = await request(app).get(`/api/storefront/${slug}`).expect(200);
+  assert.equal(hiddenPromotion.body.store.settings.storewideDiscountName, null);
   await request(app).post(orderPath).send({ ...base, paymentMethod: "BANK_TRANSFER" }).expect(409);
   const productAfter = await database.product.findUniqueOrThrow({ where: { id: product.id } });
   assert.equal(productAfter.priceInCents, 1_000_000);

@@ -56,6 +56,7 @@ const couponSchema = z
 const storewidePromotionSchema = z.object({
   enabled: z.boolean(),
   percentage: z.number().int().min(1).max(99),
+  name: z.string().trim().max(60).nullable().optional(),
 }).strict();
 
 const variantSchema = z
@@ -305,7 +306,10 @@ growthRouter.get("/overview", async (request, response) => {
     }),
     database.storeSettings.findUnique({
       where: { tenantId: tenant.id },
-      select: { shippingPolicy: true, returnPolicy: true, storewideDiscountEnabled: true, storewideDiscountPercentage: true },
+      select: {
+        shippingPolicy: true, returnPolicy: true,
+        storewideDiscountEnabled: true, storewideDiscountPercentage: true, storewideDiscountName: true,
+      },
     }),
     database.notificationRule.findMany({
       where: { tenantId: tenant.id },
@@ -357,6 +361,7 @@ growthRouter.get("/overview", async (request, response) => {
     storewidePromotion: {
       enabled: storeSettings?.storewideDiscountEnabled ?? false,
       percentage: storeSettings?.storewideDiscountPercentage ?? 20,
+      name: storeSettings?.storewideDiscountName ?? null,
     },
     variants: features.includes("PRODUCT_VARIANTS") ? variants : [],
     shippingZones,
@@ -515,14 +520,19 @@ growthRouter.delete("/domains/:id", canManage, async (request, response) => {
 growthRouter.put("/storewide-promotion", canManage, async (request, response) => {
   await requireFeature(request, "COUPONS_PROMOTIONS");
   const { tenant } = getAuthContext(request);
-  const { enabled, percentage } = storewidePromotionSchema.parse(request.body);
-  const promotion = { storewideDiscountEnabled: enabled, storewideDiscountPercentage: percentage };
-  await database.storeSettings.upsert({
+  const { enabled, percentage, name } = storewidePromotionSchema.parse(request.body);
+  const promotion = {
+    storewideDiscountEnabled: enabled,
+    storewideDiscountPercentage: percentage,
+    ...(name !== undefined ? { storewideDiscountName: name || null } : {}),
+  };
+  const saved = await database.storeSettings.upsert({
     where: { tenantId: tenant.id },
     create: { tenantId: tenant.id, ...promotion },
     update: promotion,
+    select: { storewideDiscountName: true },
   });
-  response.json({ storewidePromotion: { enabled, percentage } });
+  response.json({ storewidePromotion: { enabled, percentage, name: saved.storewideDiscountName } });
 });
 
 growthRouter.post("/coupons", canManage, async (request, response) => {

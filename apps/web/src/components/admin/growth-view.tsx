@@ -34,7 +34,7 @@ const carriers = [
 ] as const;
 
 type GrowthData = {
-  storewidePromotion?: { enabled: boolean; percentage: number };
+  storewidePromotion?: { enabled: boolean; percentage: number; name?: string | null };
   features: string[];
   products: Array<{ id: string; name: string }>;
   domains: Array<{
@@ -206,7 +206,7 @@ export function GrowthView({ onNavigate, role }: { onNavigate: (tab: "plan" | "p
       </div>
     );
   const pro = (feature: string) => data.features.includes(feature);
-  const promotion = data.storewidePromotion ?? { enabled: false, percentage: 20 };
+  const promotion = data.storewidePromotion ?? { enabled: false, percentage: 20, name: null };
   const pickupLocations = data.pickupLocations ?? [];
   const shippingPreviewZones = selectShippingZones(data.shippingZones, shippingTestPostalCode);
   const suggestedOriginPostalCode = data.shippingOrigins.find(({ active, isDefault }) => active && isDefault)?.postalCode
@@ -307,17 +307,26 @@ export function GrowthView({ onNavigate, role }: { onNavigate: (tab: "plan" | "p
               <p className="mt-2 text-sm leading-6 text-stone-600">Mostrá el precio de oferta en todo el catálogo y aplicalo automáticamente con cualquier medio de pago.</p>
               <form
                 className="mt-4 space-y-4"
-                key={`${promotion.enabled}:${promotion.percentage}`}
+                key={`${promotion.enabled}:${promotion.percentage}:${promotion.name ?? ""}`}
                 onSubmit={(event) => {
                   event.preventDefault();
                   const form = new FormData(event.currentTarget);
                   void mutate("/admin/growth/storewide-promotion", {
                     method: "PUT",
-                    body: JSON.stringify({ enabled: form.has("enabled"), percentage: Number(form.get("percentage")) }),
+                    body: JSON.stringify({
+                      enabled: form.has("enabled"),
+                      percentage: Number(form.get("percentage")),
+                      name: String(form.get("promotionName") ?? "").trim() || null,
+                    }),
                   });
                 }}
               >
                 <fieldset className="grid gap-4 sm:max-w-lg sm:grid-cols-[1fr_auto] sm:items-end" disabled={!canManage || busy}>
+                  <div className="sm:col-span-2">
+                    <Field label="Nombre de la promoción general" help="Aparece junto al porcentaje en la barra superior de tu tienda.">
+                      <input defaultValue={promotion.name ?? ""} maxLength={60} name="promotionName" placeholder="Ej. Semana de ofertas" />
+                    </Field>
+                  </div>
                   <Field label="Porcentaje de la promoción">
                     <input defaultValue={promotion.percentage} max={99} min={1} name="percentage" required step={1} type="number" />
                   </Field>

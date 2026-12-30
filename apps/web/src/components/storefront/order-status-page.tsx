@@ -398,7 +398,7 @@ export function OrderStatusPage({ slug, orderId, accessToken }: { slug: string; 
             )}
           </div>
 
-          <aside className="space-y-5 lg:sticky lg:top-28">
+          <aside className="space-y-5 lg:sticky lg:top-[calc(7rem+var(--store-promotion-bar-offset,0px))]">
             <OrderSummary order={order} slug={slug} />
             {order.paymentMethod === "BANK_TRANSFER" &&
               (orderToken || customerSessionToken) && (

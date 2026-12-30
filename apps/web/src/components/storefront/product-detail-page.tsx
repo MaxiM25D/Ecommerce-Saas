@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useCart } from "./cart-context";
 import { StorefrontError, StorefrontLoading } from "./catalog-page";
-import { formatMoney, ProductImage, StorefrontShell } from "./storefront-shell";
+import { formatMoney, ProductImage, PromotionBadge, StorefrontShell } from "./storefront-shell";
 import type { PublicStore, StorefrontProduct } from "./types";
 import { promotionUnitPrice, specialUnitPrice, storewideDiscountPercentage } from "./payment-pricing";
 import { hasProductStock, RestockAlert } from "./restock-alert";
@@ -84,6 +84,7 @@ function ProductDetail({
   const currentPrice = selectedVariant?.priceInCents ?? product.priceInCents;
   const promotionPercentage = storewideDiscountPercentage(store.settings);
   const offerPrice = promotionUnitPrice(currentPrice, promotionPercentage);
+  const onPromotion = offerPrice < currentPrice;
   const priceable = selectedVariant
     ? {
         ...selectedVariant,
@@ -155,11 +156,13 @@ function ProductDetail({
             {product.name}
           </h1>
           <div className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="text-3xl font-bold tracking-[-0.03em]" style={{ color: primaryColor }}>{formatMoney(offerPrice, currency)}</span>
-            {offerPrice < currentPrice && (
+            <span className={`text-3xl font-bold tracking-[-0.03em]${onPromotion ? " text-[#8e1738]" : ""}`} style={onPromotion ? undefined : { color: primaryColor }}>
+              {formatMoney(offerPrice, currency)}
+            </span>
+            {onPromotion && (
               <>
-                <del className="text-sm text-stone-500">{formatMoney(currentPrice, currency)}</del>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">−{promotionPercentage}%</span>
+                <del className="text-sm text-stone-500"><span className="sr-only">Precio anterior </span>{formatMoney(currentPrice, currency)}</del>
+                <PromotionBadge percentage={promotionPercentage} />
               </>
             )}
           </div>

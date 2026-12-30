@@ -62,6 +62,7 @@ export type PublicStore = {
     paymentDiscountsCombinableWithCoupons: boolean;
     storewideDiscountEnabled?: boolean;
     storewideDiscountPercentage?: number;
+    storewideDiscountName?: string | null;
     shippingPolicy: string | null;
     returnPolicy: string | null;
   } | null;
