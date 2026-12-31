@@ -229,7 +229,7 @@ export function ProductCard({
           {product.name}
         </p>
         <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-1">
-          <span className={onPromotion ? "text-base font-extrabold text-[#8e1738] sm:text-lg" : "text-sm font-bold"} style={onPromotion ? undefined : { color: primaryColor }}>
+          <span className={onPromotion ? "text-base font-extrabold text-[var(--store-promotion-price)] sm:text-lg" : "text-sm font-bold"} style={onPromotion ? undefined : { color: primaryColor }}>
             {formatMoney(offerPrice, currency)}
           </span>
           {onPromotion && (

@@ -36,6 +36,16 @@ function readableTextColor(hexColor: string) {
   return luminance > 155 ? "#171417" : "#FFFFFF";
 }
 
+function relativeLuminance(hexColor: string) {
+  const match = /^#([0-9A-F]{2})([0-9A-F]{2})([0-9A-F]{2})$/i.exec(hexColor);
+  if (!match) return 0;
+  const [red, green, blue] = match.slice(1).map((channel) => {
+    const value = Number.parseInt(channel, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
 export function StorefrontShell({
   store,
   children,
@@ -64,6 +74,12 @@ function StorefrontChrome({
   const primaryColor = store.settings?.primaryColor ?? "#9A6B43";
   const secondaryColor = store.settings?.secondaryColor ?? "#292524";
   const secondaryForeground = readableTextColor(secondaryColor);
+  const secondaryLuminance = relativeLuminance(secondaryColor);
+  // Use the stronger contrast on the accent itself and a darker tint on light page surfaces.
+  const promotionForeground = secondaryLuminance > 0.179 ? "#000000" : "#ffffff";
+  const promotionPriceColor = secondaryLuminance > 0.17
+    ? "color-mix(in srgb, var(--store-secondary) 44%, black)"
+    : "var(--store-secondary)";
   const promotionPercentage = storewideDiscountPercentage(store.settings);
   const promotionName = store.settings?.storewideDiscountName || "Promoción general";
   const radius =
@@ -111,6 +127,8 @@ function StorefrontChrome({
           "--store-secondary-soft-strong": `color-mix(in srgb, ${secondaryColor} 18%, white)`,
           "--store-radius": radius,
           "--store-promotion-bar-offset": promotionPercentage > 0 ? "3rem" : "0px",
+          "--store-promotion-foreground": promotionForeground,
+          "--store-promotion-price": promotionPriceColor,
           fontFamily,
         } as CSSProperties
       }
@@ -126,16 +144,16 @@ function StorefrontChrome({
       <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/90 backdrop-blur-xl">
         {promotionPercentage > 0 && (
           <Link
-            className="group flex h-12 items-center justify-center gap-2.5 bg-linear-to-r from-[#65132c] via-[#92203f] to-[#65132c] px-4 text-white transition hover:brightness-110 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white sm:gap-3.5"
+            className="group flex h-12 items-center justify-center gap-2.5 bg-[var(--store-secondary)] px-4 text-[var(--store-promotion-foreground)] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-current sm:gap-3.5"
             href={`/tienda/${store.slug}/productos`}
             onClick={() => setMenuOpen(false)}
             title={promotionName}
           >
-            <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs font-extrabold tabular-nums text-[#841635] sm:px-3 sm:text-sm">
+            <span className="shrink-0 rounded-full bg-[var(--store-promotion-foreground)] px-2.5 py-1 text-xs font-extrabold tabular-nums text-[var(--store-secondary)] sm:px-3 sm:text-sm">
               <span className="sr-only">Descuento del </span>{promotionPercentage}%
             </span>
-            <span className="line-clamp-2 min-w-0 text-sm leading-tight font-semibold wrap-anywhere sm:text-base">{promotionName}</span>
-            <span className="hidden shrink-0 border-l border-white/30 pl-3.5 text-xs font-medium text-white/90 sm:inline">En toda la tienda</span>
+            <span className="line-clamp-2 min-w-0 text-sm leading-tight font-semibold wrap-anywhere group-hover:underline sm:text-base">{promotionName}</span>
+            <span className="hidden shrink-0 border-l border-current pl-3.5 text-xs font-medium sm:inline">En toda la tienda</span>
             <ArrowRight aria-hidden="true" className="shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" size={16} />
           </Link>
         )}
@@ -439,7 +457,7 @@ function CartDrawer({
 
 export function PromotionBadge({ percentage }: { percentage: number }) {
   return (
-    <span className="inline-flex shrink-0 items-center rounded-lg bg-[#981d41] px-2.5 py-1.5 text-xs font-extrabold leading-none whitespace-nowrap tabular-nums text-white shadow-sm ring-1 ring-white/35 sm:text-sm">
+    <span className="inline-flex shrink-0 items-center rounded-lg bg-[var(--store-secondary)] px-2.5 py-1.5 text-xs font-extrabold leading-none whitespace-nowrap tabular-nums text-[var(--store-promotion-foreground)] shadow-sm ring-1 ring-white/35 sm:text-sm">
       −{percentage}%
     </span>
   );

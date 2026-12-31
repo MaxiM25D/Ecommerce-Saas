@@ -156,7 +156,7 @@ function ProductDetail({
             {product.name}
           </h1>
           <div className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className={`text-3xl font-bold tracking-[-0.03em]${onPromotion ? " text-[#8e1738]" : ""}`} style={onPromotion ? undefined : { color: primaryColor }}>
+            <span className={`text-3xl font-bold tracking-[-0.03em]${onPromotion ? " text-[var(--store-promotion-price)]" : ""}`} style={onPromotion ? undefined : { color: primaryColor }}>
               {formatMoney(offerPrice, currency)}
             </span>
             {onPromotion && (
